@@ -177,8 +177,69 @@ static void reported_match_is_exact()
     CHECK(MatchReported(ring, 0, -0.1f, 1.6f, 0.2f) == -1);            // empty ring
 }
 
+static void body_lock_holds_lean_and_never_drives()
+{
+    const int rates[] = { 60, 72, 90, 120, 144 };
+    for (int rate : rates) {
+        StepMode m;
+        CHECK(m.Drive() && !m.Bleed());
+        StepMode inFlight = m;
+        CHECK(m.Set(true, true));
+        CHECK(!m.Accept(inFlight));
+        CHECK(!m.Set(true, true));
+        CHECK(!m.Drive() && !m.Bleed());
+        float origin = 0;
+        for (int i = 0; i <= rate; ++i) {
+            auto frame = m;
+            float offset = static_cast<float>(i) / rate - origin;
+            bool allow = frame.AllowStep(true, offset, 0);
+            auto o = Update(In{offset, 0, 0, 0, !allow, 0.25f});
+            origin += o.shiftX;
+            CHECK(!allow && !m.Accept(frame));
+            CHECK(o.cmdX == 0 && o.cmdZ == 0 && o.leanM <= 0.25001f);
+            if (i * 4 <= rate) { CHECK(Near(origin, 0) && Near(offset, o.leanM)); }
+        }
+        CHECK(Near(origin, 0.75f));
+        // An already measured step still adjusts the view once.
+        auto finalShare = Update(In{0.14f, -0.08f, 0.03f, -0.01f, !m.Drive(), 0.25f});
+        CHECK(Near(finalShare.shiftX, 0.03f) && Near(finalShare.shiftZ, -0.01f));
+        CHECK(!finalShare.cmdX && !finalShare.cmdZ);
+        CHECK(m.Set(false, true));
+        CHECK(!m.Drive() && !m.Bleed());
+        CHECK(m.Set(false, false));
+        CHECK(!m.Drive() && m.Bleed());
+    }
+}
+
+static void body_lock_release_waits_for_a_neutral_head()
+{
+    StepMode m;
+    const StepMode old = m;
+    m.Set(true, true);
+    m.Set(true, false);
+    CHECK(!m.Accept(old) && !m.Drive());
+    StepMode frame = m;
+    CHECK(!frame.AllowStep(true, 0.25f, 0));
+    CHECK(!frame.AllowStep(true, 0.04f, -0.04f));
+    CHECK(!frame.AllowStep(false, 0, 0)); // paused, in a menu or on a ladder
+    CHECK(!frame.AllowStep(true, NAN, 0));
+    CHECK(!m.Accept(frame));
+    CHECK(frame.AllowStep(true, 0.02f, -0.01f));
+    CHECK(m.Accept(frame));
+    auto o = Update(In{0.02f, -0.01f, 0, 0, !m.Drive(), 0.25f});
+    DeadZoneCommand(o.cmdX, o.cmdZ, kCmdDeadZoneM);
+    CHECK(o.cmdX == 0 && o.cmdZ == 0);
+    auto next = Update(In{0, -0.18f, 0, 0, !m.AllowStep(true, 0, -0.18f), 0.25f});
+    DeadZoneCommand(next.cmdX, next.cmdZ, kCmdDeadZoneM);
+    CHECK(Near(next.cmdZ, -0.13f));
+    m.Set(true, true);
+    CHECK(!m.Accept(frame) && !m.Drive());
+}
+
 int main()
 {
+    body_lock_holds_lean_and_never_drives();
+    body_lock_release_waits_for_a_neutral_head();
     share_along_equals_prestep();
     intraframe_time_recovers_t();
     reported_match_is_exact();

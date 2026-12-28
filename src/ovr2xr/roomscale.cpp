@@ -68,6 +68,7 @@ bool DiagRoomscaleProbe = false;
 //      passes every step straight through and the drift bleed (roomscale_bleed_mps) runs instead. HEADSET. DEFAULT ON 2026-10-27 -
 //      Tier A (Jay verified: run 4 "View stayed on my body, stick walking felt normal"; ticked "Roomscale" at session end).
 bool  RoomscaleEnable = true;
+bool  ComfortBodyLock = false;
 // [DEP: roomscale_lean_max_m] required-for=how far the view may lean past a body that cannot follow (a wall, a stand-down state)
 //      before the rest is absorbed into the origin (RoomscaleLeanMaxM; Jay: "That's correct" to the wall rule). tree=INERT at
 //      roomscale_enable=0. Tier D.
@@ -106,6 +107,7 @@ volatile LONG      g_group = -99;
 PreStepFn          g_origPreStep = nullptr;
 volatile LONG      g_hook = 0;          // 0 not tried, 1 live, -1 refused
 SRWLOCK            g_lock = SRWLOCK_INIT;
+roomscale::StepMode g_stepMode;          // serialized with g_cmd, including live setting changes
 float              g_cmd[2] = {};       // render -> detour: world x/z velocity
 float              g_moved[2] = {};     // detour -> render: world x/z roomscale share, accumulated
 long               g_steps = 0, g_commanded = 0, g_guarded = 0, g_gameChanged = 0;
@@ -322,7 +324,7 @@ void __fastcall PreStepDetour(void* full, float dt)
     g_moved[1] += shareZ;
     g_shareTotal[0] += shareX;   // fix 1: every measured share (RsHeadGetter's share_now)
     g_shareTotal[1] += shareZ;
-    if (RoomscaleEnable && !guarded && !climbing) { cmd[0] = g_cmd[0]; cmd[1] = g_cmd[1]; }
+    if (g_stepMode.Drive() && !guarded && !climbing) { cmd[0] = g_cmd[0]; cmd[1] = g_cmd[1]; }
     ++g_steps;
     if (guarded) { ++g_guarded; }
     if (cmd[0] != 0.0f || cmd[1] != 0.0f) { ++g_commanded; }
@@ -710,12 +712,33 @@ void RoomscaleNoteReported(const float pos[3])
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-void RoomscaleSetCommand(float vx, float vz)
+void RoomscaleSyncMode()
 {
     AcquireSRWLockExclusive(&g_lock);
-    const bool climbing = ClimbActive();
-    g_cmd[0] = climbing ? 0.0f : vx;
-    g_cmd[1] = climbing ? 0.0f : vz;
+    const bool changed = g_stepMode.Set(RoomscaleEnable, ComfortBodyLock);
+    if (changed) { g_cmd[0] = g_cmd[1] = 0.0f; }
+    // Do not erase measured displacement. The last step still needs its
+    // matching camera correction, even when the next command is suppressed.
+    ReleaseSRWLockExclusive(&g_lock);
+    if (changed) {
+        LOG("[ROOMSCALE] Body Lock %d, saved Roomscale %d", ComfortBodyLock ? 1 : 0, RoomscaleEnable ? 1 : 0);
+    }
+}
+
+roomscale::StepMode RoomscaleFrameMode()
+{
+    AcquireSRWLockShared(&g_lock);
+    const auto frame = g_stepMode;
+    ReleaseSRWLockShared(&g_lock);
+    return frame;
+}
+
+void RoomscaleSetCommand(float vx, float vz, const roomscale::StepMode& frame)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    const bool drive = !ClimbActive() && g_stepMode.Accept(frame);
+    g_cmd[0] = drive ? vx : 0.0f;
+    g_cmd[1] = drive ? vz : 0.0f;
     ReleaseSRWLockExclusive(&g_lock);
 }
 

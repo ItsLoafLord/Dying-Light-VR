@@ -55,7 +55,11 @@ def profile():
     settings = json.loads(read(schema))['settings']
     assert len([row for row in settings if row['key'].startswith('comfort_deadzone_')]) == 4
     assert not any(row['key'] == 'comfort_turn_mode' for row in settings)
-    for name in ('walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
+    lock, = [r for r in settings if r['key'] == 'comfort_body_lock']
+    assert lock['type'] == 'bool' and lock['default'] == '0' and lock['label'] == 'Body Lock'
+    room, = [r for r in settings if r['key'] == 'roomscale_enable']
+    assert room['show_if'] == {'comfort_body_lock': 0}
+    for name in ('body_lock', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
                  'bob_pct', 'sway_pct', 'forced_rotation', 'stairs'):
         row, = [r for r in settings if r['key'] == 'comfort_' + name]
         assert row['tab'] == 'comfort' and not row['locked'] and not row['restart']
@@ -71,17 +75,26 @@ def profile():
     assert 'comfort_deadzone_sprint_deg=4' in read(cfg)
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
-    # An already-installed release from the original Build 02 ZIP can restore directly.
-    write(dll, 'inert original Build 02')
-    meta['original02'] = digest(dll)
-    write(manifest, json.dumps(meta))
-    write(ready, meta['original02'])
+    # Both 02 packages can upgrade to 03 while retaining the stock backup.
+    for previous in ('original02', 'installer02'):
+        write(dll, 'simulated ' + previous)
+        meta[previous] = digest(dll)
+        write(manifest, json.dumps(meta))
+        write(ready, meta[previous].upper())
+        write(cfg, 'mirror=1\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\n')
+        run(exe, '--install', game)
+        assert digest(dll) == meta['layer'] and digest(schema) == meta['schema']
+        assert 'comfort_deadzone_sprint_deg=4' in read(cfg) and 'roomscale_enable=0' in read(cfg)
+        assert meta[previous] in {digest(p) for p in config.glob('PhysicalTurning-02-*/LibOVRRT64_1.dll')}
+        assert digest(backup / dll.name) == original[dll]
+    write(cfg, read(cfg) + 'comfort_body_lock=1\n')
+    saved = digest(cfg)
     run(exe, '--install', game)
-    assert digest(dll) == meta['original02']
+    assert digest(cfg) == saved and digest(dll) == meta['layer']
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 upgrade, original 02 detection, controls and restore passed.')
+    print('Install, mismatch refusal, 01 and both 02 upgrades, Body Lock schema, idempotency and restore passed.')
 
 
 def launcher():
@@ -122,7 +135,7 @@ def launcher():
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 02, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 03, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -132,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 02')
-    exe, manifest = bundle / 'Build02.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 03')
+    exe, manifest = bundle / 'Build03.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

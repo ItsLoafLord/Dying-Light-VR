@@ -11,6 +11,10 @@ namespace dlvr {
 
 extern bool  DiagRoomscaleProbe;   // diag_roomscale_probe - Task 7a's log-only probe. DEFAULT OFF.
 extern bool  RoomscaleEnable;      // roomscale_enable - real steps move the character. DEFAULT ON (was OFF, Tier C).
+extern bool  ComfortBodyLock;      // comfort_body_lock takes priority over the saved Roomscale choice
+namespace roomscale { struct StepMode; }
+void RoomscaleSyncMode();          // config load and live changes
+roomscale::StepMode RoomscaleFrameMode();
 extern float RoomscaleLeanMaxM;    // roomscale_lean_max_m - how far the view may lean past a blocked body
 
 // Game thread, once per player update (boneblend.cpp HookTail, after BodyGrabTick): the 7a probe, and for 7b the player's walk
@@ -26,7 +30,7 @@ bool RoomscaleLive();                          // the pre-step detour is install
 int  RoomscaleGroup();                         // the player's controller group (PlayerDI+3324), -99 = not read
 bool RoomscaleOnFoot(int group);               // Jay's ruling 5: 0-6 and 25 move the character, everything else stands down
 void RoomscaleTakeMoved(float* wx, float* wz); // world x/z the body moved BECAUSE of roomscale since the last call (consumed)
-void RoomscaleSetCommand(float vx, float vz);  // world x/z velocity (m/s) roomscale adds to the body; 0, 0 = none
+void RoomscaleSetCommand(float vx, float vz, const roomscale::StepMode& frame);
 // Physics-side totals since the last call (consumed), for the [ROOMSCALE] window line.
 void RoomscaleTakeStepStats(long* steps, long* commanded, long* guarded, long* gameChanged);
 // Fix 1 (trace docs/traces/20261117_1316_rscam_fix1.md; BETA port 20261117_1600): ovr_GetTrackingState records each head position it

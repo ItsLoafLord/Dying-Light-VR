@@ -81,6 +81,47 @@ inline Out Update(const In& in)
 // real 0.30 m step still walked 0.25 m. Fixed, not a setting.
 const float kCmdDeadZoneM = 0.05f;
 
+// A setting change invalidates queued velocities and in-flight render samples.
+// Keep the user's previous Roomscale choice while Body Lock owns translation.
+// On release, a held lean is not a request to walk. Wait for a fresh, neutral
+// on-foot sample before accepting steps again.
+struct StepMode {
+    bool enabled = true;
+    bool locked = false;
+    bool waitForCentre = false;
+    unsigned revision = 0;
+
+    bool Set(bool roomscale, bool bodyLock)
+    {
+        if (enabled == roomscale && locked == bodyLock) { return false; }
+        enabled = roomscale;
+        locked = bodyLock;
+        if (locked) { waitForCentre = true; }
+        ++revision;
+        return true;
+    }
+
+    bool Bleed() const { return !enabled && !locked; }
+    bool Drive() const { return enabled && !locked && !waitForCentre; }
+
+    bool AllowStep(bool freeWalk, float x, float z)
+    {
+        if (!freeWalk || !enabled || locked) { return false; }
+        if (waitForCentre && x*x + z*z <= kCmdDeadZoneM*kCmdDeadZoneM) {
+            waitForCentre = false;
+        }
+        return Drive();
+    }
+
+    // The render thread can clear waitForCentre only for its own revision.
+    bool Accept(const StepMode& frame)
+    {
+        if (revision != frame.revision) { return false; }
+        if (!frame.waitForCentre) { waitForCentre = false; }
+        return Drive();
+    }
+};
+
 // cmd shortened by deadM along itself; 0 when |cmd| <= deadM or deadM < 0 is passed as 0.
 inline void DeadZoneCommand(float& cmdX, float& cmdZ, float deadM)
 {

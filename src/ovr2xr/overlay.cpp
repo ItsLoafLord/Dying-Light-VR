@@ -29,6 +29,7 @@
 #include "camhook.h"
 #include "watchwrite.h"
 #include "settings.h"
+#include "roomscale.h"
 #include "uipanel.h"      // UiHudPanel / uipanel::HudRecentre - the "Re-centre the HUD panel" button; WheelFrame (the fists badge)
 #include "fistswap.h"     // FistSwapBadges - the weapon wheel's fists + drop badges (traces 20261202_1545 / _1640)
 #include "wheel_logic.h"  // the fists badge's geometry (shared with holster.cpp's hit test)
@@ -2539,6 +2540,7 @@ void DrawComfortTab()
     // 2026-11-13: the ui_ keys are the HUD tab's now (TabForSetting files them as Tab::Hud) - the "UI Master Control" node is gone.
     ImGui::TextWrapped("Body follows head. Turn physically. Smaller deadzones make your body follow sooner.");
     const int drawn = DrawLiveThenSettled(nodeId, true, [&](const Setting& st) {
+        if (dlvr::ComfortBodyLock && strcmp(st.key, "roomscale_enable") == 0) { return false; }
         return TabForSetting(st) == Tab::Comfort && !isSteady(st) && !isRig(st);
     });
     if (drawn == 0) {

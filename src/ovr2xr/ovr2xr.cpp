@@ -1679,6 +1679,8 @@ const Setting kSettings[] = {
     // Keep the old key locked on for existing profiles. These are the only steering controls.
     S_BOOL_LOCKED("comfort_body_follows_head", ComfortBodyFollowsHead, "Body follows head", "VR Comfort",
            "Physical turning is always active."),
+    S_BOOL("comfort_body_lock", dlvr::ComfortBodyLock, "Body Lock", "VR Comfort",
+           "Keep your character in place when you step in real life. Stick movement, turning, crouching and up to 25 cm of lean still work. Turn off and return to center to resume your saved Roomscale setting."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
           "Standing deadzone (degrees)", "VR Comfort", "Free look while standing. The body follows the part of a turn beyond this angle."),
     S_INT("comfort_deadzone_walk_deg", ComfortFollowAngles.walk, 0, 40,
@@ -1791,8 +1793,8 @@ const Setting kSettings[] = {
            "a spot. Hooking an enemy still pulls you to it. Single-player only: with a co-op partner the hook is the game's. OFF: "
            "the game's grappling hook. Changes take effect at once."),
     S_BOOL("roomscale_enable", dlvr::RoomscaleEnable, "Roomscale", "VR Comfort",
-           "Your real steps move your character. Off: only the stick moves you. On foot only - ladders, ziplines, vehicles, "
-           "cutscenes and menus leave your character where it is."),
+           "Your real steps move your character on foot. With Roomscale off, the view eases back toward center during "
+           "stick movement. Body Lock overrides this setting and stops that pull."),
     // LOCKED 2026-10-28 (Jay: "Roomscale & Physical Crouch are to be Enable/Disable boxes only. Bake the other values") - the
     // four tuning values below are never read from the file, never drawn; each ships at its compiled default (= Jay's disk:
     // 0.25 / 0.3 / 0.35 / 0.25). roomscale_bleed_mps 0.3 verified by Jay 2026-10-28 run B1 ("walking felt fine"). src/ keeps them.
@@ -7060,6 +7062,7 @@ signed char g_followerFile[kSettingCount] = {};   // a FOLLOWER's value as the f
 // from SaveSettingsIfChanged (after each overlay tab draws), never on a per-frame render path.
 void SyncFollowers()
 {
+    ::dlvr::RoomscaleSyncMode();
     for (int i = 0; i < kSettingCount; ++i) {
         const Setting& st = kSettings[i];
         if (st.follows) {
@@ -8141,8 +8144,8 @@ static void ApplyBleed(Session* s)
             static_cast<double>(RoomscaleBleedMps), static_cast<double>(::dlvr::roomscale::kStickDead));
     }
     float sx = 0.0f, sy = 0.0f;
-    // roomscale_enable on: roomscale owns the offset (ApplyRoomscale) - the bleed stands aside (spec §2.2: the bleed is roomscale OFF)
-    const bool walking = !::dlvr::RoomscaleEnable && RoomscaleBleedMps > 0.0f &&
+    // Body Lock also suppresses the stick-driven camera drift correction.
+    const bool walking = RoomscaleBleedMps > 0.0f &&
                          ::dlvr::GetControllerStick(::dlvr::kLeftHand, sx, sy) &&
                          ::dlvr::roomscale::StickMoving(sx, sy);
     if (walking) {
@@ -8208,7 +8211,7 @@ static void ApplyBleed(Session* s)
 // while a centre or an absorb is pending (they recreate appSpace themselves). Off: one bool test (and one command reset).
 // COST per frame while on: one xrLocateSpace + NeckPivotCompute, one SRW-locked take, a few dozen flops, and while the view moves one
 // create + destroy (ShiftAppSpaceTo; cheap on VDXR - FINDINGS S1).
-static void ApplyRoomscale(Session* s)
+static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
 {
     constexpr float kCatchS = 0.10f;   // the body is asked to close the remaining offset in this long
     constexpr float kMaxMps = 3.0f;    // never faster than a brisk real walk (a tracking glitch is not a step)
@@ -8223,14 +8226,14 @@ static void ApplyRoomscale(Session* s)
     static Win w;
     const long long now = static_cast<long long>(s->frameState.predictedDisplayTime);
     if (dlvr::ClimbActive()) {
-        dlvr::RoomscaleSetCommand(0.0f, 0.0f);
+        dlvr::RoomscaleSetCommand(0.0f, 0.0f, mode);
         float discardedX = 0.0f, discardedZ = 0.0f;
         dlvr::RoomscaleTakeMoved(&discardedX, &discardedZ);
         w.cmdLive = false;
         return;
     }
-    if (!::dlvr::RoomscaleEnable) {
-        if (w.cmdLive) { ::dlvr::RoomscaleSetCommand(0.0f, 0.0f); w.cmdLive = false; }
+    if (mode.Bleed()) {
+        if (w.cmdLive) { ::dlvr::RoomscaleSetCommand(0.0f, 0.0f, mode); w.cmdLive = false; }
         return;
     }
     if (!w.said) {
@@ -8250,9 +8253,9 @@ static void ApplyRoomscale(Session* s)
         ++w.offCentre;
     } else if (s->absorb.has) {
         ++w.offAbsorb;
-    } else if (!::dlvr::RoomscaleLive()) {
+    } else if (mode.enabled && !::dlvr::RoomscaleLive()) {
         ++w.offLive;
-    } else if (!::dlvr::CamHookGetOpenXrToGameYaw(rel)) {
+    } else if (mode.enabled && !::dlvr::CamHookGetOpenXrToGameYaw(rel)) {
         ++w.offYaw;
     } else if (!(s->viewSpace != XR_NULL_HANDLE && xrLocateSpace_ &&
                  XR_SUCCEEDED(xrLocateSpace_(s->viewSpace, s->appSpace, s->frameState.predictedDisplayTime, &loc)) &&
@@ -8264,7 +8267,7 @@ static void ApplyRoomscale(Session* s)
         float sn = std::sin(rel);
         if (::dlvr::AimMirrorYaw) { sn = -sn; }   // the same switch HandWorld honours
         float wx = 0.0f, wz = 0.0f;
-        ::dlvr::RoomscaleTakeMoved(&wx, &wz);
+        if (mode.enabled) { ::dlvr::RoomscaleTakeMoved(&wx, &wz); }
         // app = inverse of world = (c x + s z, -s x + c z)
         const float mx = c * wx - sn * wz, mz = sn * wx + c * wz;
         XrVector3f rep = loc.pose.position;
@@ -8277,8 +8280,11 @@ static void ApplyRoomscale(Session* s)
         const bool grabbed = ::dlvr::BreakoutPlayerGrabbed();
         const bool standDown = menu || grabbed || !::dlvr::RoomscaleOnFoot(group);
         if (menu) { ++w.offMenu; } else if (grabbed) { ++w.offGrab; } else if (standDown) { ++w.offGroup; }
+        // Keep tracked lean and the existing bound. Only physical translation
+        // into the walk body is gated. Stick input is supplied independently.
+        const bool walk = mode.AllowStep(!standDown, rep.x - mx, rep.z - mz);
         const ::dlvr::roomscale::Out o =
-            ::dlvr::roomscale::Update(::dlvr::roomscale::In{ rep.x, rep.z, mx, mz, standDown, ::dlvr::RoomscaleLeanMaxM });
+            ::dlvr::roomscale::Update(::dlvr::roomscale::In{ rep.x, rep.z, mx, mz, !walk, ::dlvr::RoomscaleLeanMaxM });
         w.moved += std::sqrt(mx * mx + mz * mz);
         w.absorbed += o.absorbedM;
         if (o.leanM > w.leanMax) { w.leanMax = o.leanM; }
@@ -8303,7 +8309,7 @@ static void ApplyRoomscale(Session* s)
         if (v > kMaxMps) { vx *= kMaxMps / v; vz *= kMaxMps / v; }
         if (v > 0.0f) { ++w.cmdFrames; w.cmdSum += (v > kMaxMps ? kMaxMps : v); }
     }
-    ::dlvr::RoomscaleSetCommand(vx, vz);
+    ::dlvr::RoomscaleSetCommand(vx, vz, mode);
     w.cmdLive = vx != 0.0f || vz != 0.0f;
     if (now - w.startNs >= 5000000000LL) {
         long steps = 0, commanded = 0, guarded = 0, changed = 0;
@@ -8382,10 +8388,11 @@ bool BeginFrameIfNeeded(Session* s)
     if (s->centre.pending != ::dlvr::centre::Reason::None) {
         ApplyCentre(s);
     }
-    // Drift bleed while walking (roomscale_bleed_mps): after the centre, before the frame's first locate.
-    ApplyBleed(s);
-    // Roomscale (roomscale_enable): after the bleed (which stands aside while it is on). Off: one bool test.
-    ApplyRoomscale(s);
+    // Use the same mode for both paths. Body Lock keeps the lean limit even
+    // with Roomscale disabled, and never recenters just because the stick moves.
+    const auto stepMode = ::dlvr::RoomscaleFrameMode();
+    if (stepMode.Bleed()) { ApplyBleed(s); }
+    ApplyRoomscale(s, stepMode);
 
     XrFrameBeginInfo bi{ XR_TYPE_FRAME_BEGIN_INFO };
     XrResult r = xrBeginFrame_(s->session, &bi);
