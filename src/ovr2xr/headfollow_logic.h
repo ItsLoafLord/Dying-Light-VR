@@ -407,19 +407,31 @@ inline TorsoOut TorsoGapStep(TorsoState& s, unsigned long long obj, const TorsoI
     return o;
 }
 
-// ===== NECK HOLD (trace 20261119_1430, Jay 2026-11-19: "hold the root while headturning till it hits the range the body is meant to
-// turn"; range 40 deg + re-centre while walking: "Yes.") - replaces the hand twist (removed, trace 20261119_1400). The body's HEADING
-// (OpenXR yaw, h's convention, no flip) holds while the head turns; the gap (body - head) is clamped to +-kNeckRangeDeg, the head pulling
-// the body round past it; while walking the body eases back under the head; a stick turn never changes h, so the body turns with the
-// stick at once (the gap is kept). Reuses the hand twist's limit and jump test.
-constexpr float kNeckRangeDeg      = kTorsoMaxGapDeg;   // 40: under the sprint stick angle (INV-653)
-constexpr float kNeckRecentreTauS  = 0.30f;             // walking: the body back under the head (my call, a constant)
+// For this physical-turning build the view always tracks the HMD. While moving,
+// crossing the selected angle starts a turn that completes even after the gap
+// falls back inside the threshold. Otherwise a steady run would crab sideways
+// forever after a corner. Hold small glances when the body has settled.
+constexpr float kNeckRecentreTauS = 0.10f;
+constexpr float kNeckSettleDeg = 0.25f;
+
+struct FollowAngles {
+    int stand = 25, walk = 10, sprint = 6, crouch = 12;
+};
+inline float FollowRange(const FollowAngles& a, bool moving, bool sprint, bool crouch)
+{
+    const int degrees = crouch ? a.crouch : !moving ? a.stand : sprint ? a.sprint : a.walk;
+    return degrees < 0 ? 0.0f : degrees > 40 ? 40.0f : static_cast<float>(degrees);
+}
+
+// Change the sign once, where the OpenXR heading enters the game yaw frame.
+inline float FacingGap(float gapXrDeg, bool flip) { return flip ? -gapXrDeg : gapXrDeg; }
 
 struct NeckHoldState {
     float              yaw  = 0.0f;   // the body's heading, degrees (OpenXR, LOCAL)
     float              lastH = 0.0f;  // the head yaw at the previous step
     bool               have = false;
     unsigned long long obj  = 0;
+    bool               aligning = false;
 };
 
 struct NeckOut {
@@ -429,26 +441,43 @@ struct NeckOut {
     bool  reset    = false;  // a new object / a head-yaw jump put the body under the head
 };
 
-inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float headYawXrDeg, bool walking, float dt)
+inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float headYawXrDeg,
+                            bool moving, float dt, float rangeDeg)
 {
     NeckOut o;
     const float h = std::isfinite(headYawXrDeg) ? headYawXrDeg : s.lastH;
-    if (obj != s.obj || !s.have || std::fabs(Wrap180(h - s.lastH)) > kTorsoJumpDeg) {   // new player / recentre / snap
+    if (obj != s.obj || !s.have || std::fabs(Wrap180(h - s.lastH)) > kTorsoJumpDeg) {
         s.obj = obj;
         s.yaw = h;
         s.have = true;
+        s.aligning = false;
         o.reset = true;
-    } else if (walking) {
-        const float d = (std::isfinite(dt) && dt > 0.0f) ? dt : 0.0f;
-        s.yaw = Wrap180(s.yaw + (1.0f - std::exp(-d / kNeckRecentreTauS)) * Wrap180(h - s.yaw));
-        o.recentring = true;
     }
     s.lastH = h;
     float gap = Wrap180(s.yaw - h);
-    if (gap > kNeckRangeDeg || gap < -kNeckRangeDeg) {   // the head pulls the body round, and it stays where it was pulled
-        gap = gap > 0.0f ? kNeckRangeDeg : -kNeckRangeDeg;
-        s.yaw = Wrap180(h + gap);
-        o.clamped = true;
+    if (!moving || rangeDeg <= 0.0f) {
+        s.aligning = false;
+        if (std::fabs(gap) > rangeDeg) {
+            gap = std::copysign(rangeDeg, gap);
+            s.yaw = Wrap180(h + gap);
+            o.clamped = true;
+        }
+    } else {
+        if (std::fabs(gap) > rangeDeg) { s.aligning = true; }
+        if (s.aligning) {
+            const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
+            gap *= std::exp(-d / kNeckRecentreTauS);
+            if (std::fabs(gap) > kTorsoMaxGapDeg) {
+                gap = std::copysign(kTorsoMaxGapDeg, gap);
+                o.clamped = true;
+            }
+            if (std::fabs(gap) <= kNeckSettleDeg) {
+                gap = 0.0f;
+                s.aligning = false;
+            }
+            s.yaw = Wrap180(h + gap);
+            o.recentring = true;
+        }
     }
     o.gapXrDeg = gap;
     return o;

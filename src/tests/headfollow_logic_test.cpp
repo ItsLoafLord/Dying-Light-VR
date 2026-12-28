@@ -1006,10 +1006,10 @@ static void htv_identity_p_equals_no_p()
 static void neck_holds_inside_range()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
     float h = 0.0f;
     NeckOut o{};
-    for (int i = 0; i < 20; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f); }   // 20 deg left in small steps
+    for (int i = 0; i < 20; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // 20 deg left in small steps
     CHECK(NearDeg(o.gapXrDeg, -20.0f));
     CHECK(!o.clamped);
     CHECK(NearDeg(s.yaw, 0.0f));
@@ -1019,14 +1019,14 @@ static void neck_holds_inside_range()
 static void neck_pulls_at_range_and_stays()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
     float h = 0.0f;
     NeckOut o{};
-    for (int i = 0; i < 60; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f); }   // 60 deg left
-    CHECK(NearDeg(o.gapXrDeg, -kNeckRangeDeg));
+    for (int i = 0; i < 60; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // 60 deg left
+    CHECK(NearDeg(o.gapXrDeg, -40.0f));
     CHECK(o.clamped);
     CHECK(NearDeg(s.yaw, 20.0f));   // pulled 20 deg
-    for (int i = 0; i < 20; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f); }   // back to 40
+    for (int i = 0; i < 20; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // back to 40
     CHECK(NearDeg(o.gapXrDeg, -20.0f));
     CHECK(NearDeg(s.yaw, 20.0f));
 }
@@ -1035,11 +1035,11 @@ static void neck_pulls_at_range_and_stays()
 static void neck_pulls_right()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
     float h = 0.0f;
     NeckOut o{};
-    for (int i = 0; i < 50; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f); }
-    CHECK(NearDeg(o.gapXrDeg, kNeckRangeDeg));
+    for (int i = 0; i < 50; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }
+    CHECK(NearDeg(o.gapXrDeg, 40.0f));
     CHECK(NearDeg(s.yaw, -10.0f));
 }
 
@@ -1047,13 +1047,13 @@ static void neck_pulls_right()
 static void neck_recentres_while_walking()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
     float h = 0.0f;
     NeckOut o{};
-    for (int i = 0; i < 30; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f); }   // gap -30
+    for (int i = 0; i < 30; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // gap -30
     const float t3 = 3.0f * kNeckRecentreTauS;
     const int n = static_cast<int>(t3 / 0.011f) + 1;
-    for (int i = 0; i < n; ++i) { o = NeckHoldStep(s, 1, h, true, 0.011f); }
+    for (int i = 0; i < n; ++i) { o = NeckHoldStep(s, 1, h, true, 0.011f, 40.0f); }
     CHECK(o.recentring);
     CHECK(std::fabs(o.gapXrDeg) < 0.05f * 30.0f + 0.01f);
     CHECK(o.gapXrDeg < 0.0f);   // eased, never overshot
@@ -1063,16 +1063,16 @@ static void neck_recentres_while_walking()
 static void neck_resets_on_jump_and_new_object()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
     NeckOut o{};
-    for (int i = 0; i < 25; ++i) { o = NeckHoldStep(s, 1, static_cast<float>(i + 1), false, 0.011f); }
+    for (int i = 0; i < 25; ++i) { o = NeckHoldStep(s, 1, static_cast<float>(i + 1), false, 0.011f, 40.0f); }
     CHECK(NearDeg(o.gapXrDeg, -25.0f));
-    o = NeckHoldStep(s, 1, 25.0f + 90.0f, false, 0.011f);
+    o = NeckHoldStep(s, 1, 25.0f + 90.0f, false, 0.011f, 40.0f);
     CHECK(o.reset);
     CHECK(NearDeg(o.gapXrDeg, 0.0f));
-    for (int i = 0; i < 10; ++i) { o = NeckHoldStep(s, 1, 115.0f + static_cast<float>(i + 1), false, 0.011f); }
+    for (int i = 0; i < 10; ++i) { o = NeckHoldStep(s, 1, 115.0f + static_cast<float>(i + 1), false, 0.011f, 40.0f); }
     CHECK(NearDeg(o.gapXrDeg, -10.0f));
-    o = NeckHoldStep(s, 2, 125.0f, false, 0.011f);
+    o = NeckHoldStep(s, 2, 125.0f, false, 0.011f, 40.0f);
     CHECK(o.reset);
     CHECK(NearDeg(o.gapXrDeg, 0.0f));
 }
@@ -1081,16 +1081,73 @@ static void neck_resets_on_jump_and_new_object()
 static void neck_wraps_across_180()
 {
     NeckHoldState s;
-    NeckHoldStep(s, 1, 170.0f, false, 0.011f);
+    NeckHoldStep(s, 1, 170.0f, false, 0.011f, 40.0f);
     NeckOut o{};
     float h = 170.0f;
-    for (int i = 0; i < 20; ++i) { h = Wrap180(h + 1.0f); o = NeckHoldStep(s, 1, h, false, 0.011f); }   // to -170
+    for (int i = 0; i < 20; ++i) { h = Wrap180(h + 1.0f); o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // to -170
     CHECK(NearDeg(o.gapXrDeg, -20.0f));
     CHECK(!o.clamped);
 }
 
+static void physical_heading()
+{
+    FollowAngles a;
+    CHECK(FollowRange(a, false, false, false) == 25);
+    CHECK(FollowRange(a, true, false, false) == 10);
+    CHECK(FollowRange(a, true, true, false) == 6);
+    CHECK(FollowRange(a, true, true, true) == 12);
+    CHECK(FollowRange(a, false, false, true) == 12);
+    CHECK(FollowRange(a, false, true, false) == 25);
+    a.sprint = 2;
+    CHECK(FollowRange(a, true, true, false) == 2);
+
+    // Camera free look, with no sideways travel at or below the sprint limit.
+    const int rates[] = { 60, 72, 80, 90, 120, 144 };
+    for (int hz : rates) {
+        const float dt = 1.0f / hz;
+        NeckHoldState s;
+        NeckHoldStep(s, 1, 0, true, dt, 6);
+        float m[12], w[3];
+        RootMtx(0, m);
+        const float fwd[] = { 0.0f, 0.0f, 5.0f };
+        MulM(m, fwd, w);
+        for (int i = 0; i < 2 * hz; ++i) {
+            float h = i < hz ? 6.0f : -6.0f;
+            const auto o = NeckHoldStep(s, 1, h, true, dt, 6);
+            CHECK(!o.recentring && Near(s.yaw, 0));
+            for (int flip = 0; flip < 2; ++flip) {
+                float heading = (flip ? -h : h) + FacingGap(o.gapXrDeg, flip != 0);
+                const auto out = WalkOnLook(m, fwd, w, heading);
+                CHECK(out.why == kWalkFixed && Near(out.w[2], 0) && Near(out.w[0], 5));
+            }
+        }
+        for (int i = 0; i < hz; ++i) {
+            float prev = s.yaw;
+            NeckHoldStep(s, 1, 30, true, dt, 6);
+            CHECK(s.yaw >= prev && s.yaw <= 30);
+            if (i == hz / 2) { CHECK(Near(s.yaw, 30)); }
+        }
+        CHECK(!s.aligning && Near(s.yaw, 30));
+        NeckHoldStep(s, 1, 30, true, 0.1f, 6);
+        NeckHoldStep(s, 1, 10, true, 0.1f, 6);
+        CHECK(std::fabs(s.yaw - (10.0f + 20.0f * std::exp(-1.0f))) < 0.001f);
+        NeckHoldStep(s, 1, 10, false, dt, 25);
+        CHECK(!s.aligning);
+        NeckHoldStep(s, 1, 11, true, dt, 0);
+        CHECK(Near(s.yaw, 11));
+        NeckHoldStep(s, 2, 177, true, dt, 6);
+        const auto wrap = NeckHoldStep(s, 2, -179, true, dt, 6);
+        CHECK(!wrap.reset && Near(wrap.gapXrDeg, -4));
+        const auto jump = NeckHoldStep(s, 2, 30, true, dt, 6);
+        CHECK(jump.reset && Near(s.yaw, 30));
+        NeckHoldStep(s, 2, NAN, true, NAN, 6);
+        CHECK(std::isfinite(s.yaw));
+    }
+}
+
 int main()
 {
+    physical_heading();
     neck_holds_inside_range();
     neck_pulls_at_range_and_stays();
     neck_pulls_right();

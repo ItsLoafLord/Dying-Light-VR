@@ -526,11 +526,10 @@ extern bool  DiagCamYaw;     // [CAMYAW] - design D's D2 detour (camyaw::Hook)
 extern bool  HeadYawLookEnableFix;   // head_yaw_look_enable_fix - INV-329, camyaw::lookenable::Hook (LIVE)
 extern bool  CameraShakeYawOff;      // comfort_camera_shake_yaw_off - shakeyaw::Hook zeroes +347DB0's angles (LIVE, test)
 extern int   LookPitchAnchor; // look_pitch_anchor 0/1/2 - INV-272's fix, rides camyaw::Hook
-// VR Comfort tab, SPEC-VR-COMFORT-2026-09-30 §5 (C0). Snap turning also rides camyaw::Hook.
-extern int   ComfortTurnMode;      // comfort_turn_mode 0 = smooth, 1 = snap
-extern int   ComfortSnapAngle;     // comfort_snap_angle - index into snapturn::AngleDeg (snap_logic.h)
-extern bool  ComfortBodyFollowsHead;   // comfort_body_follows_head - SPEC-BODY-FOLLOWS-HEAD-2026-10-18 (LIVE)
-extern int   ComfortSnapRepeatMs;  // comfort_snap_repeat_ms - 0 = one snap per flick
+// Physical turning is always enabled. VR Comfort edits these four thresholds live.
+namespace headfollow { struct FollowAngles; }
+extern headfollow::FollowAngles ComfortFollowAngles;
+extern bool ComfortBodyFollowsHead;
 // One byte-verified gamedll detour through this file's prepare/commit machinery (threads suspended during the
 // write). Returns true only when committed. For detours owned elsewhere (grappleaim.cpp A2).
 bool InstallSingleGameDetour(uintptr_t target, const unsigned char* expect, size_t stolen, void* replacement,
@@ -1023,17 +1022,6 @@ int RightHandItemKind(const char** clsOut);
 // RTTI class into cls (n bytes). Any thread. COST: one pointer load + a <= 48-byte copy.
 uintptr_t HeldItemNow(int h, char* cls, size_t n);
 
-// Snap turn (comfort_turn_mode=1). Queue one snap from the pad thread: dir +1 right, -1 left. camyaw::Hook applies
-// it on the next LOCAL player update, or drops it (stale / not the normal look controller) and says why.
-void SnapTurnQueue(int dir);
-// trace 20261210_2050 - the game's own pipe / pole hold (camyaw::poleview): PoleViewActive = the local player is on one now (set by
-// the camyaw hook each local update); PoleViewStick = the raw right stick X the pad withheld from the game (0 in a menu), centred = the
-// pad centred the byte this poll (counted for the HOLD END line). Pad poll thread. COST: one interlocked read / two writes.
-bool PoleViewActive();
-void PoleViewStick(float x, bool centred);
-// 1 = the camyaw detour is committed and snaps will be applied; 0 = not installed yet; -1 = the install failed or
-// was refused for this session. *why (optional) names the reason for 0 / -1.
-int SnapTurnStatus(const char** why);
 // trace 20261205_1815 - turning around a pipe / pole (climbing.cpp's pole block, game tick thread). The view part is snap's own write
 // (the camyaw hook, LOCAL player, + = right, LookController only). ClimbTurnLive: the camyaw detour is committed and the look selector
 // resolved. ClimbTurnQueue: add millidegrees to the next local update's turn. ClimbTurnTake: what the hook applied / dropped since the

@@ -453,6 +453,15 @@ long PhysCrouchEdges()
     return InterlockedCompareExchange(&g_edges, 0, 0);
 }
 
+bool BodyFollowCrouched()
+{
+    AcquireSRWLockShared(&g_lock);
+    const float duck = g_duck;
+    const ULONGLONG when = g_duckMs;
+    ReleaseSRWLockShared(&g_lock);
+    return duck > 0.0f && when != 0 && GetTickCount64() - when < 100;
+}
+
 void PhysCrouchNoteGame(float duck)
 {
     AcquireSRWLockExclusive(&g_lock);

@@ -1947,8 +1947,8 @@ const char* const kSettledKeys[] = {
     // ---- Aim debugging tab (6) ----
     "aim_hook_auto_observe", "vr_aim_redirect", "aim_absolute", "aim_mirror_yaw", "aim_head_smoothing",
     "aim_head_smoothing_ms",
-    // ---- Controller Bindings tab (10) ----
-    "vr_sprint", "vr_decouple_move", "vr_decouple_max_deg", "vr_move", "vr_turn", "vr_face_buttons",
+    // Controller bindings
+    "vr_sprint", "vr_move", "vr_face_buttons",
     "vr_stick_click_right", "vr_left_trigger", "vr_grip", "vr_menu_button",
 };
 constexpr int kSettledKeyCount = static_cast<int>(sizeof(kSettledKeys) / sizeof(kSettledKeys[0]));
@@ -2163,8 +2163,19 @@ void ControlsLoad()
     g_ct.atLaunch = binds::Serialize(g_ct.cur);
 }
 
+// The stock 1.2.7 bootstrap reads the serialized overrides on launch. Leave
+// lockpicking and wheel actions intact, even when the user resets all controls.
+static bool IsStickTurnBinding(int action)
+{
+    const char* id = binds::gen::kActions[action].id;
+    return strcmp(id, "_ACTION_ROTATE_LEFT") == 0 || strcmp(id, "_ACTION_ROTATE_RIGHT") == 0;
+}
+
 void ControlsSave()
 {
+    for (int a = 0; a < binds::gen::kActionCount; ++a) {
+        if (IsStickTurnBinding(a)) { g_ct.cur.s[a][0] = {}; g_ct.cur.s[a][1] = {}; }
+    }
     char p[MAX_PATH] = {}, tmp[MAX_PATH] = {};
     if (!DlvrFilePath("binds.txt", p, sizeof(p))) { SetStatus("could not resolve dlvr\\ path - controls NOT saved"); return; }
     _snprintf_s(tmp, sizeof(tmp), _TRUNCATE, "%s.tmp", p);
@@ -2370,7 +2381,7 @@ void DrawControlsTab()
     for (const char* cat : kCategories) {
         if (!MenuSection(cat, cat, false)) {
             for (int a = 0; a < binds::gen::kActionCount; ++a) {
-                if (strcmp(binds::gen::kActions[a].category, cat) == 0) { ++listed; }
+                if (!IsStickTurnBinding(a) && strcmp(binds::gen::kActions[a].category, cat) == 0) { ++listed; }
             }
             continue;
         }
@@ -2381,7 +2392,7 @@ void DrawControlsTab()
         ImGui::TableSetupColumn("Slot 2", ImGuiTableColumnFlags_WidthStretch, 1.6f);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 140.0f);   // was 90: "Default" now fills a framed button
         for (int a = 0; a < binds::gen::kActionCount; ++a) {
-            if (strcmp(binds::gen::kActions[a].category, cat) != 0) { continue; }
+            if (IsStickTurnBinding(a) || strcmp(binds::gen::kActions[a].category, cat) != 0) { continue; }
             ++listed;
             ImGui::PushID(a);
             ImGui::TableNextRow();
@@ -2419,7 +2430,7 @@ void DrawControlsTab()
     }
     int expected = 0;
     for (int a = 0; a < binds::gen::kActionCount; ++a) {
-        if (!binds::Hidden(a)) { ++expected; }
+        if (!binds::Hidden(a) && !IsStickTurnBinding(a)) { ++expected; }
     }
     if (listed != expected) {   // a category this list does not draw (binds_template.py CATEGORIES refuses that at build time)
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%d of %d actions are not shown here (a build problem).", expected - listed,
@@ -2513,7 +2524,7 @@ void DrawComfortTab()
         // 2026-11-16, Jay: "put the sliders that the users wanted into the rig settings in VR comfort" -> + the six hand-angle dials
         // and the six controller grip offsets (trace docs/traces/20261116_1750_grip_offset_sliders.md); drawn in table order.
         static const char* const kRigKeys[] = { "buggy_hand_steer", "rig_cutscene_standdown", "rig_finisher_standdown", "finger_track",
-                                                "rig_two_hand_tune_rz_deg", "comfort_body_follows_head", "calib_posture",
+                                                "rig_two_hand_tune_rz_deg", "calib_posture",
                                                 "rig_grip_pitch_deg", "rig_grip_yaw_deg", "rig_grip_roll_deg",
                                                 "rig_left_grip_pitch_deg", "rig_left_grip_yaw_deg", "rig_left_grip_roll_deg",
                                                 "rig_hand_offset_r_fwd_cm", "rig_hand_offset_r_up_cm", "rig_hand_offset_r_right_cm",
@@ -2526,10 +2537,8 @@ void DrawComfortTab()
     char nodeId[16];
     _snprintf_s(nodeId, sizeof(nodeId), _TRUNCATE, "tab%d", static_cast<int>(Tab::Comfort));
     // 2026-11-13: the ui_ keys are the HUD tab's now (TabForSetting files them as Tab::Hud) - the "UI Master Control" node is gone.
+    ImGui::TextWrapped("Body follows head. Turn physically. Smaller deadzones make your body follow sooner.");
     const int drawn = DrawLiveThenSettled(nodeId, true, [&](const Setting& st) {
-        // Jay 2026-11-14: "SNAP ANGLE HIDDEN UNLESS SNAP TURNING IS ENABLED" (trace docs/traces/20261114_1217_snap_angle_hidden.md):
-        // the row is not drawn on smooth; its value is kept.
-        if (ComfortTurnMode != 1 && strcmp(st.key, "comfort_snap_angle") == 0) { return false; }
         return TabForSetting(st) == Tab::Comfort && !isSteady(st) && !isRig(st);
     });
     if (drawn == 0) {
@@ -2589,19 +2598,6 @@ void DrawComfortTab()
     // superseded by the button up the top"): Calibrate my arms / Cancel calibration are the button row's (DrawButtonRow). Its
     // "Research calibration (7 timed poses)" button went with it - Jay: "Drop it from BETA" (ArmFitStart stays in armfit.cpp).
     SaveSettingsIfChanged();
-
-    if (ComfortTurnMode == 1) {
-        const char* why = nullptr;
-        const int st = SnapTurnStatus(&why);
-        ImGui::Spacing();
-        if (st == 1) {
-            ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "Snap turning is active.");
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
-                               "Snap turning is not active yet - the right stick turns smoothly until it is.");
-            ImGui::TextWrapped("%s", why ? why : "no reason given");
-        }
-    }
 
     // declare_rendered_orientation's status (INV-326): the toggle alone cannot show whether frames are being declared.
     {

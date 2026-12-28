@@ -2535,9 +2535,8 @@ void ClimbGameTick(void* vis)
             g_spread={}; g_spreadResid=0.0f;
         }
         if (dropped!=0) stop("the view yaw was DROPPED by the camyaw hook (see its TURN view DROPPED line) - the body is not turned further",true);
-        float sx=0.0f,syStick=0.0f;
-        const bool stickOk=GetControllerStick(kLeftHand,sx,syStick);
-        const float input=stickOk?pole::OrbitInput(sx):0.0f;
+        // Physical-only fork. Keep hold, mantle and release handling. No stick orbit.
+        constexpr float sx = 0.0f, input = 0.0f;
         if (input==0.0f) g_orbit.refused=false;   // the push ended: a new push may try again
         // (2) the measured turn
         if (g_orbit.measuring) {

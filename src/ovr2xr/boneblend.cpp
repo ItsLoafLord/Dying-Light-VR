@@ -63,8 +63,6 @@
 #include "rtticam.h"
 #include "rtti_vtable.h"     // RttiFindVtable - VehicleController's look vtable for the buggy's look spring (camyaw::lookspring)
 #include "rigwork_logic.h"
-#include "snap_logic.h"
-#include "poleview_logic.h"   // trace 20261210_2050: the right stick's view turn on the game's own pipe / pole
 #include "swing.h"
 #include "twohand.h"       // TwoHandAdjustCtl / TwoHandClassifyItem / TwoHandNoteHeld - the two-handed grip
 #include "weaponcatch.h"   // WieldLeftUpdate / WeaponHandLeft - the left-hand wield (step 2, trace 20261211_1530)
@@ -1768,31 +1766,9 @@ bool  CameraShakeYawOff = true;
 //      one detour per address); D2's yaw path stays gated on head_yaw_decouple exactly as before. HEADSET: the
 //      head pitch is the engine's HMD helper reading, absent in flat (B then writes nothing and says so).
 int   LookPitchAnchor = 1;   // DEFAULT 1 2026-10-01 (Tier B)
-// [DEP: comfort_turn_mode] required-for=snap turning, the VR Comfort tab (ComfortTurnMode). SPEC-VR-COMFORT-2026-09-30
-//      §5, C0. Jay 2026-09-30: "Snap 30 default". tree=LOADBEARING for turning while 1: dlvr_FilterScePad centres the
-//      right-stick X byte and camyaw::Hook adds the snap to +4460/+4468/+4588/+4592. 1 also INSTALLS camyaw's
-//      gamedll+0xBA1110 detour (shared with D2 and the look-pitch anchor - one detour per address). While the detour
-//      is not live the right stick stays SMOOTH and [SNAP] says why (SnapTurnStatus). DEFAULT 1 (snap). HEADSET: the
-//      detour installs from BoneBlendTick, so it needs diag_bone_blend_probe=1 (the rig's master enable).
-int   ComfortTurnMode = 1;
-// [DEP: comfort_snap_angle] required-for=the size of one snap (ComfortSnapAngle), an index into snapturn::AngleDeg
-//      (snap_logic.h): 15/30/45/60/90 deg. tree=LOADBEARING while comfort_turn_mode=1, INERT otherwise. DEFAULT 1 = 30.
-int   ComfortSnapAngle = snapturn::kDefaultAngleIndex;
-// [DEP: comfort_body_follows_head] required-for=the body and movement following the head's yaw with no delay
-//      (ComfortBodyFollowsHead). SPEC-BODY-FOLLOWS-HEAD-2026-10-18; Jay 2026-10-18: "No delay at all sounds best",
-//      "ON. But have an option for it in the installer." tree=LOADBEARING for turning with the head while 1:
-//      camyaw::Hook folds the head yaw out of the camera addend into +4460/+4468/+4588/+4592 (headfollow_logic.h).
-//      Since 2026-10-29 (torso from controllers, docs/superpowers/specs/2026-10-29-torso-from-controllers-design.md) it also
-//      sets the BODY's facing (+4588/+4592) to the look + the torso gap read from the two grips, and the pad thread rotates the
-//      left stick by that gap so walking stays on the look; Jay: "B: from controllers", "Yes, go with option 1".
-//      0 = today's design D exactly (the camera alone carries the head yaw). LIVE, jump-free both ways. DEFAULT 1.
-//      HEADSET: needs head_yaw_decouple latched in a VR session and camyaw::Install (the three rig master enables);
-//      refuses by name in the HEADFOLLOW lines otherwise. BETA since 2026-10-19 (Jay: "Package that with the toggle available
-//      for the beta build" / "Correct" = ships ON), with S-60 (body-facing yaw) and S-61 (head-position fold).
-bool  ComfortBodyFollowsHead = true;
-// [DEP: comfort_snap_repeat_ms] required-for=auto-repeat while the stick is held (ComfortSnapRepeatMs); 0 = one snap
-//      per flick, the stick must return under 0.3 to re-arm. tree=INERT at 0 (DEFAULT 0).
-int   ComfortSnapRepeatMs = 0;
+// Physical turning. No menu or legacy file can leave the player without steering.
+headfollow::FollowAngles ComfortFollowAngles{};
+bool ComfortBodyFollowsHead = true;
 // [DEP: diag_look_pitch] required-for=[LOOKPITCH] per-second windows (offset game-look minus head, hand-backs,
 //      anchors, jumps) (DiagLookPitch)
 //      tree=PROBE-ONLY. Log-only. The first sample and every hand-back line log regardless while
@@ -11291,12 +11267,7 @@ bool SolveArmIk(const ArmSide& side)
                 s_bfLp = headfollow::WrapPi(s_bfLp + a * headfollow::WrapPi(bodyYawRoot - s_bfLp));
             }
         }
-        // [LOADBEARING: body-facing yaw] clean sample (docs/superpowers/specs/2026-10-20-body-facing-check-clean-sample-design.md):
-        // a stick turn turns the root, not the fold, so the check re-latches while the right stick turns - the same test as
-        // YawStickGate (|x| > 0.20, or no stick read). COST: one stick read per right-arm solve.
-        float bfSx = 0.0f, bfSy = 0.0f;
-        const bool bfStickOk = GetControllerStick(kRightHand, bfSx, bfSy);
-        const bool bfStickTurning = !bfStickOk || fabsf(bfSx) > 0.20f;
+        constexpr bool bfStickTurning = false; // wheel and menu input cannot turn the body
         const unsigned long long prevObj = s_bfCheck.obj;
         const headfollow::FacingVerdict v =
             headfollow::FacingCheckStep(s_bfCheck, bfObj, bfFolded, s_bfLp, bfRootYawReady && s_bfLpHave, bfStickTurning);
@@ -22246,31 +22217,7 @@ void Anchor(uintptr_t a1)
 
 }  // namespace lookpitch
 
-// ===== SNAP TURN - THE VR COMFORT TAB (SPEC-VR-COMFORT-2026-09-30 §5, C0) =====
-//
-// Not a stick pulse: the stick goes through LookController's deadzone/curve * dt and then the look integrator's
-// damped, rate-clamped chase before it reaches +4468 (INV-258), so a pulse lands an angle that depends on frame time
-// and arrives as a swing, not a snap. Instead the pad filter centres the right stick and queues the snap
-// (SnapTurnQueue); here, on the next LOCAL player update and BEFORE the engine's chase, the same angle is added to
-// all four yaws the engine carries for the player:
-//   +4460 the smoothed look the CAMERA and the shot direction read (INV-263 / INV-264)
-//   +4468 the look the BODY target follows; LookController::Update re-reads it as its base every update
-//         (hy11 :362 `a1[25] = *(v55 + 4468)`), so the snap persists and the stick path is untouched
-//   +4588 the body FACING written into the root (INV-262, BA2500)
-//   +4592 the facing TARGET that BA1FD0 moves toward +4468 at a CAPPED rate (INV-262) - left alone, the body would
-//         swing round over several frames after the view. BA1FD0's own reset writes +4592 = +4588 = +4468, so the
-//         four fields share one unit (degrees, +4460 is atan2 * 57.2958 - camyaw's own UNITS note)
-// Moving all four by the same amount leaves every chase between them (integrator, BA1FD0, BA1110, BA2500) with
-// exactly the gap it had, so nothing springs back. No wrap: the engine itself accumulates these without wrapping
-// (LookController base += stick, :501-504; integrator +4468 += rate*dt, INV-258 :261-264) and wraps only differences.
-// SIGN: + = RIGHT. From the MEASURED decouple sign (head_yaw_decouple_flip=1, STATE 2026-09-27): the +4460 addend is
-// -(OpenXR yaw), and OpenXR +yaw about +Y is a turn to the LEFT. The [SNAP] line prints the direction so the first
-// headset run confirms it.
-// Dropped (never applied late), each for a named reason: queued > 300 ms ago; the active look controller is not
-// LookController (rope, cutscene, vehicle, grab - their own writers own +4468, INV-258); a faulting read.
-// [LOADBEARING: SNAP-TURN] with comfort_turn_mode=1 and the detour live this is the ONLY thing that turns the player
-//      from the right stick - ovr2xr.cpp SnapTurnFilter centres the stick byte. Proven by INV-262 (the body follows
-//      +4468 via BA1FD0 -> +4592 -> +4588) + INV-263 (the camera reads +4460).
+// Shared player look selector and four-field yaw writer, used by head follow and traversal.
 namespace snap {
 
 using SelectFn = uintptr_t(__fastcall*)(uintptr_t player);
@@ -22279,11 +22226,6 @@ using SelectFn = uintptr_t(__fastcall*)(uintptr_t player);
 // that feature's live switch, so snap must not set it).
 uintptr_t g_gd = 0;
 SelectFn  g_select = nullptr;
-
-volatile LONG     g_steps    = 0;   // queued snaps, +1 right / -1 left each (pad thread -> game thread)
-volatile LONGLONG g_queuedMs = 0;   // GetTickCount64 of the latest queue
-long g_n = 0, g_applied = 0, g_stale = 0, g_notLook = 0, g_faults = 0;   // game thread only
-constexpr long kMaxLines = 200;   // INV-9: auto-repeat must not flood the log
 
 bool ActiveIface(uintptr_t player, uintptr_t& iface, uintptr_t& vt)
 {
@@ -22324,53 +22266,6 @@ bool LookOwned(uintptr_t a1, uintptr_t& vt, bool& fault)
     vt = 0;
     fault = !g_select || !ActiveIface(a1, iface, vt);
     return !fault && iface && vt - g_gd == lookpitch::LookVt();
-}
-
-// Called for the LOCAL player only, before the engine's chase. Game thread.
-void Apply(uintptr_t a1)
-{
-    const LONG steps = InterlockedExchange(&g_steps, 0);
-    if (ClimbInputOwned()) { InterlockedExchange64(&g_queuedMs, 0); return; }
-    if (steps == 0) { return; }
-    const ULONGLONG now = GetTickCount64();
-    const ULONGLONG queued = static_cast<ULONGLONG>(InterlockedCompareExchange64(&g_queuedMs, 0, 0));
-    const float d = static_cast<float>(steps) * snapturn::AngleDeg(ComfortSnapAngle);
-    uintptr_t iface = 0, vt = 0;
-    const char* drop = nullptr;
-    if (snapturn::QueueStale(now, queued)) {
-        drop = "STALE - queued more than 300 ms before this player update (paused, menu or loading?)";
-        ++g_stale;
-    } else if (!g_select || !ActiveIface(a1, iface, vt)) {
-        drop = "FAULT calling the active-look selector";
-        ++g_faults;
-    } else if (!iface || vt - g_gd != lookpitch::LookVt()) {
-        drop = "the active look controller is NOT LookController (rope, cutscene, vehicle or grab owns the look)";
-        ++g_notLook;
-    }
-    float b[4] = {}, a[4] = {};
-    if (!drop && !AddYaw(a1, d, b, a)) {
-        drop = "FAULT reading the player's four yaw fields - nothing written";
-        ++g_faults;
-    }
-    if (!drop) { ++g_applied; }
-    ++g_n;
-    if (g_n > kMaxLines) { return; }
-    const char* cap = g_n == kMaxLines ? "  (line cap reached - further snaps are counted only)" : "";
-    const unsigned long long vtRva = vt ? static_cast<unsigned long long>(vt - g_gd) : 0ull;
-    if (drop) {
-        // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-        LOG("boneblend: [SNAP] #%ld DROPPED %+ld step(s) = %+.0f deg: %s | active look vt +%llX | session: applied %ld, "
-            "stale %ld, not-look %ld, faults %ld%s",
-            g_n, static_cast<long>(steps), d, drop, vtRva, g_applied, g_stale, g_notLook, g_faults, cap);
-        return;
-    }
-    // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-    LOG("boneblend: [SNAP] #%ld %s %+.0f deg (%+ld step(s) of comfort_snap_angle %d, applied %llu ms after the flick) | "
-        "+4460 camera %.2f -> %.2f | +4468 look %.2f -> %.2f | +4588 facing %.2f -> %.2f | +4592 facing target "
-        "%.2f -> %.2f | session: applied %ld, stale %ld, not-look %ld, faults %ld%s",
-        g_n, d > 0.0f ? "RIGHT" : "LEFT", d, static_cast<long>(steps), ComfortSnapAngle,
-        now > queued ? now - queued : 0ull, b[0], a[0], b[1], a[1], b[2], a[2], b[3], a[3], g_applied, g_stale,
-        g_notLook, g_faults, cap);
 }
 
 }  // namespace snap
@@ -22428,45 +22323,11 @@ void Apply(uintptr_t a1)
 
 }  // namespace climbturn
 
-// ===== trace 20261210_2050: THE RIGHT STICK TURNS THE VIEW ONLY ON THE GAME's OWN PIPE / POLE (Jay: "Yes, go ahead") =====
-// On a stock pipe hold the game places you round the pipe by the FACING (+4588 / +4592 / +4468 - the fold and the stick's look both move
-// it, Jay's account), while the jump off (+D38930) aims along vfunc +1864 = +4460 when that is more than 30 deg off the facing. So the
-// view turns in +4460 ONLY: a pole OFFSET rides with the head addend after the chase (g_added = head part + offset). Smooth: the pad poll
-// centres the right stick X for the game and publishes the raw X here (x * 90 deg/s past 0.30, the stock pole's own numbers). Snap: the
-// queued snaps go into the offset (snap::Apply would drop them - the ladder owns the look). Body-follows-head pauses on the hold. Off the
-// pipe, on the first update LookController owns the look, the offset goes into all four fields with snap::AddYaw and becomes 0 - the
-// view does not move, the look and the body now face it. Rung ladders (kind 0) and ropes (2 / 3) are not touched. Game update thread,
-// except g_live / g_stickBits / g_padCentred (interlocked, pad poll).
-// [LOADBEARING: POLE-VIEW] on a stock pipe hold this is the ONLY thing that turns the view without moving you round the pipe - the
-//      pad's turn block centres the right stick there (ovr2xr.cpp, PoleViewActive), so without the offset the right stick does nothing.
-//      Proven by +D38930 (the jump reads +1864 = +4460) and +D3BBA0 (the pipe angle moves only from strafe, never from +4460).
+// Keep the pipe ownership guard during native traversal. There is no artificial view offset.
 namespace poleview {
 
 constexpr int kLadderGroup  = 7;      // +B9F220's group for every ladder start (ENGINE_ARCH §4a)
 constexpr int kPipeKind     = 1;      // LadderDI +0x36C: 0 ladder, 1 pipe, 2 / 3 ropes
-constexpr long kMaxLines    = 200;    // INV-9
-
-volatile LONG g_live        = 0;      // 1 = the local player is on a pipe hold (game -> pad)
-volatile LONG g_stickBits   = 0;      // the raw right stick X the pad withheld, float bits (pad -> game)
-volatile LONG g_padCentred  = 0;      // pad polls that centred the stick for this (pad -> game, exchanged at END)
-
-float     g_offset    = 0.0f;         // degrees in +4460 beyond the head addend, + = right
-uintptr_t g_obj       = 0;
-bool      g_hold      = false;
-bool      g_said      = false;
-long      g_lines     = 0;
-long      g_holds     = 0;
-ULONGLONG g_holdStart = 0;
-float     g_holdIn    = 0.0f;         // the offset when this hold started
-float     g_stickSum  = 0.0f, g_snapSum = 0.0f;
-long      g_snapStale = 0, g_readFaults = 0;
-long      g_waitUpd   = 0;            // updates off the pipe waiting for LookController
-bool      g_saidWait  = false;
-
-bool Line() { if (g_lines >= kMaxLines) { return false; } ++g_lines; return true; }
-// [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-const char* Cap() { return g_lines == kMaxLines ? "  (line cap reached - further [POLEVIEW] lines are not logged)" : ""; }
-
 // The local player's stock pipe hold. group / kind for the log (-1 = not reached). fault = an SEH fault in the reads.
 bool ReadPipeHold(uintptr_t a1, int& group, int& kind, uintptr_t& ladder, bool& fault)
 {
@@ -22487,138 +22348,13 @@ bool ReadPipeHold(uintptr_t a1, int& group, int& kind, uintptr_t& ladder, bool& 
     }
 }
 
-void Drop(const char* why)
-{
-    if (g_offset != 0.0f && Line()) {
-        // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-        LOG("boneblend: [POLEVIEW] OFFSET DROPPED %+.2f deg - %s (nothing written: it lived only in the camera addend)%s",
-            g_offset, why, Cap());
-    }
-    g_offset = 0.0f;
-    g_hold = false;
-    g_waitUpd = 0;
-    g_saidWait = false;
-    InterlockedExchange(&g_live, 0);
-}
-
-// Called for the LOCAL player (decouple active), after the addend came out of +4460, before snap. Returns: on a pipe hold now.
-// COST per local update: up to six SEH-guarded reads; a log line only on a hold edge.
 bool Begin(uintptr_t a1)
 {
-    if (g_obj != a1) {
-        if (g_obj) { Drop("a new player object (level load / respawn)"); }
-        g_obj = a1;
-        g_hold = false;
-    }
     int group = -1, kind = -1;
     uintptr_t ladder = 0;
     bool fault = false;
-    const bool owned = ClimbInputOwned();
-    const bool pipe = !owned && ReadPipeHold(a1, group, kind, ladder, fault);
-    if (fault) { ++g_readFaults; }
-    if (!g_said) {
-        g_said = true;
-        // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-        LOG("boneblend: [POLEVIEW] ARMED (logged unconditionally, first local update) - on the game's own pipe / pole (player +3324 group "
-            "%d, ladder group %d; LadderController +3032 active, held LadderDI +368 kind 1) the right stick turns the view only: smooth = "
-            "x * %.0f deg/s past %.2f, snap = comfort_snap_angle; body-follows-head paused; the view's offset is handed to the game's look "
-            "once off the pipe | first read: group %d, kind %d, read fault %d, climbing owns the input %d | player %p",
-            group, kLadderGroup, ::dlvr::poleview::kRateDegS, ::dlvr::poleview::kDeadZone, group, kind, fault ? 1 : 0, owned ? 1 : 0,
-            reinterpret_cast<void*>(a1));
-    }
-    if (pipe && !g_hold) {
-        ++g_holds;
-        g_holdStart = GetTickCount64();
-        g_holdIn = g_offset;
-        g_stickSum = g_snapSum = 0.0f;
-        g_snapStale = 0;
-        InterlockedExchange(&g_padCentred, 0);
-        if (Line()) {
-            // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-            LOG("boneblend: [POLEVIEW] HOLD START #%ld - on a pipe (LadderDI %p, kind %d, group %d): right stick = view only (%s), "
-                "body-follows-head paused | offset carried in %+.2f deg | read faults so far %ld%s",
-                g_holds, reinterpret_cast<void*>(ladder), kind, group, ComfortTurnMode == 1 ? "snap" : "smooth", g_offset,
-                g_readFaults, Cap());
-        }
-    } else if (!pipe && g_hold) {
-        if (Line()) {
-            // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-            LOG("boneblend: [POLEVIEW] HOLD END #%ld after %llu ms - group now %d, kind %d%s | offset %+.2f deg (in %+.2f, stick %+.2f, "
-                "snaps %+.2f, stale snaps dropped %ld) | pad polls centred %ld | read faults so far %ld%s",
-                g_holds, static_cast<unsigned long long>(GetTickCount64() - g_holdStart), group, kind,
-                owned ? " (climbing owns the input)" : "", g_offset, g_holdIn, g_stickSum, g_snapSum, g_snapStale,
-                static_cast<long>(InterlockedExchange(&g_padCentred, 0)), g_readFaults, Cap());
-        }
-        g_waitUpd = 0;
-        g_saidWait = false;
-    }
-    g_hold = pipe;
-    InterlockedExchange(&g_live, pipe ? 1 : 0);
-    return pipe;
+    return !ClimbInputOwned() && ReadPipeHold(a1, group, kind, ladder, fault);
 }
-
-// Snap mode on the hold: the snaps the pad queued turn the view only. Same stale rule as snap::Apply.
-void TakeSnaps()
-{
-    const LONG steps = InterlockedExchange(&snap::g_steps, 0);
-    if (steps == 0) { return; }
-    const ULONGLONG queued = static_cast<ULONGLONG>(InterlockedCompareExchange64(&snap::g_queuedMs, 0, 0));
-    if (snapturn::QueueStale(GetTickCount64(), queued)) { ++g_snapStale; return; }
-    const float d = static_cast<float>(steps) * snapturn::AngleDeg(ComfortSnapAngle);
-    g_offset += d;
-    g_snapSum += d;
-}
-
-// Smooth mode on the hold: the stick X the pad withheld.
-void StickStep(float dt)
-{
-    if (ComfortTurnMode == 1) { return; }
-    const LONG bits = InterlockedCompareExchange(&g_stickBits, 0, 0);
-    float x = 0.0f;
-    memcpy(&x, &bits, sizeof(x));
-    const float d = ::dlvr::poleview::StickDeg(x, dt);
-    g_offset += d;
-    g_stickSum += d;
-}
-
-// Off the pipe: hand the offset to the game's look on the first update LookController owns it. Before the fold and the chase, where
-// snap::Apply writes (the addend is out of +4460 here, so +4460 takes the offset as the addend gives it up - the view does not move).
-void HandOver(uintptr_t a1)
-{
-    if (g_offset == 0.0f) { return; }
-    uintptr_t iface = 0, vt = 0;
-    const bool look = snap::g_select && snap::ActiveIface(a1, iface, vt) && iface && vt - snap::g_gd == lookpitch::LookVt();
-    if (!look) {
-        ++g_waitUpd;
-        if (!g_saidWait && g_waitUpd >= 600 && Line()) {   // ~4 s at 144 Hz: say once that it is still waiting
-            g_saidWait = true;
-            // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-            LOG("boneblend: [POLEVIEW] HAND-OVER WAITING %ld updates - the active look controller is not LookController (vt +%llX); "
-                "the offset %+.2f deg stays in the camera addend until it is%s", g_waitUpd,
-                vt ? static_cast<unsigned long long>(vt - snap::g_gd) : 0ull, g_offset, Cap());
-        }
-        return;
-    }
-    float b[4] = {}, a[4] = {};
-    if (!snap::AddYaw(a1, g_offset, b, a)) {
-        if (Line()) {
-            // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-            LOG("boneblend: [POLEVIEW] HAND-OVER FAULT - the four yaw fields could not be read; nothing written, retried next update "
-                "(offset %+.2f deg stays in the camera addend)%s", g_offset, Cap());
-        }
-        return;
-    }
-    if (Line()) {
-        // [PROBE: POLEVIEW] gate=none (always on)  site=HEADSET  log-only=no
-        LOG("boneblend: [POLEVIEW] HANDED OVER %+.2f deg after %ld update(s) waiting - +4460 camera %.2f -> %.2f | +4468 look %.2f -> "
-            "%.2f | +4588 facing %.2f -> %.2f | +4592 facing target %.2f -> %.2f%s", g_offset, g_waitUpd, b[0], a[0], b[1], a[1],
-            b[2], a[2], b[3], a[3], Cap());
-    }
-    g_offset = 0.0f;
-    g_waitUpd = 0;
-    g_saidWait = false;
-}
-
 }  // namespace poleview
 
 // ===== [YAWSTEP] - DOES THE ENGINE COPY THE HEAD-INCLUSIVE CAMERA YAW BACK ONTO THE BODY? (INV-328, 2026-10-01) =====
@@ -22863,15 +22599,9 @@ void PublishFolded(float folded, unsigned long long obj)
     InterlockedExchange64(&g_pubObj, static_cast<LONGLONG>(obj));
 }
 
-// ===== TORSO FROM CONTROLLERS (docs/superpowers/specs/2026-10-29-torso-from-controllers-design.md) =====
-// The head keeps +4460 / +4468 (view, look, shot) exactly as the fold above leaves them; the BODY (+4588 / +4592, which BA2500
-// writes into the root, INV-262) faces look + the torso gap read from the two grips (headfollow::TorsoGapStep). Walking is the
-// root's frame (INV-652), so walklook (below) turns the player's walk vector back onto the look at the game's walk call (2026-11-18,
-// replaced the pad thread's stick rotation StickForGap; it reads g_pubObj / g_pubTorsoFolding / g_pubTorsoMs). The published body
-// turn (PublishFolded) becomes folded + gap, so the arm frame (S-60), the head-position report (S-61) and the roomscale probe follow
-// the ROOT; the cutscene hand-back keeps reading g_s.folded (the camera's).
+// The body and travel heading share the same gap. The view and hand aim remain independent.
 bool      g_torsoSaidFirst = false;
-volatile LONG     g_pubTorsoGapBits = 0;   // OpenXR degrees, + = body left of the look (always 0 since trace 20261119_1400)
+volatile LONG     g_pubTorsoGapBits = 0;   // OpenXR degrees, + = body left of the look
 volatile LONGLONG g_pubTorsoMs      = 0;   // GetTickCount64 of the publish, 0 = never
 volatile LONG     g_pubTorsoFolding = 0;   // 1 = published by an update that folded and wrote the facing
 long long g_tN = 0, g_tFaults = 0;         // the 5 s line: updates the facing was set on the look / write faults
@@ -22933,15 +22663,7 @@ float ActualBodyTurn(uintptr_t a1, float folded)
     return folded + headfollow::Wrap180(facing - look);
 }
 
-// THE HAND TWIST IS REMOVED (trace 20261119_1400, Jay 2026-11-19: "the torso being twisted from the arms in and of itself has just
-// led to so many issues"; RUN BF0 with nothing steering the body: "That feels so much better honestly" -> "2" = keep Body follows head,
-// remove the hand twist; option B). Called by Before for the LOCAL player on an update that folded without a fault: the body faces
-// look + the neck-hold gap every update (+4588 / +4592; was gap 0 in bab3b84b), publishing what walk follows the look and the view
-// hold read. Returns the body turn to publish (folded + the gap the root now carries).
-// NECK HOLD (trace 20261119_1430, Jay: "hold the root while headturning till it hits the range the body is meant to turn"; 40 deg +
-// re-centre while walking: "Yes."): the gap is headfollow::NeckHoldStep's - the body holds on head turns inside 40 deg, the head pulls
-// it round past that, walking (left stick |(x, y)| > 0.20) eases it back under the head; a stick turn keeps the gap (body turns at
-// once). COST per local update: one stick read, one exp, one float read, two reads + two writes, three interlocked stores.
+// Local character only. Keep hands and roomscale on the same heading as the body.
 headfollow::NeckHoldState g_neck;
 long long g_nhClamped = 0, g_nhWalking = 0, g_nhResets = 0;
 float     g_nhMin = 0.0f, g_nhMax = 0.0f;
@@ -22950,8 +22672,10 @@ float FacingWithNeck(uintptr_t a1, float h, float folded, float dt)
     float sx = 0.0f, sy = 0.0f;
     const bool walking = GetControllerStick(kLeftHand, sx, sy) && (sx * sx + sy * sy) > 0.20f * 0.20f;
     const bool flip = HeadYawDecoupleFlipLatched();
-    const headfollow::NeckOut n = headfollow::NeckHoldStep(g_neck, a1, flip ? -h : h, walking, dt);
-    const float gapField = flip ? -n.gapXrDeg : n.gapXrDeg;
+    const float range = headfollow::FollowRange(ComfortFollowAngles, walking,
+        walking && ReadNativeSprint(a1) == 1, BodyFollowCrouched());
+    const headfollow::NeckOut n = headfollow::NeckHoldStep(g_neck, a1, flip ? -h : h, walking, dt, range);
+    const float gapField = headfollow::FacingGap(n.gapXrDeg, flip);
     float look = 0.0f, before = 0.0f, after = 0.0f;
     if (!ReadLook(a1, look) || !SetFacing(a1, look, gapField, before, after)) {
         ++g_tFaults;
@@ -22975,7 +22699,7 @@ float FacingWithNeck(uintptr_t a1, float h, float folded, float dt)
         // [PROBE: HEADFOLLOW] gate=comfort_body_follows_head  site=HEADSET  log-only=no
         LOG("boneblend: [HEADFOLLOW] NECK HOLD FIRST (logged unconditionally) - the body holds while the head turns, range %.0f deg, "
             "re-centre while walking tau %.2f s (trace 20261119_1430): head %+.2f (flip %d), gap %+.2f | look %+.2f -> facing %+.2f "
-            "(was %+.2f) | player %p", headfollow::kNeckRangeDeg, headfollow::kNeckRecentreTauS, h, flip ? 1 : 0, n.gapXrDeg, look,
+            "(was %+.2f) | player %p", range, headfollow::kNeckRecentreTauS, h, flip ? 1 : 0, n.gapXrDeg, look,
             after, before, reinterpret_cast<void*>(a1));
     }
     return folded + headfollow::Wrap180(after - look);
@@ -23185,6 +22909,7 @@ void Before(uintptr_t a1, float h, float dt)
     if (on && owned && foldOk && !lookOnBody && !climbing) {   // trace 20261128_1430 B2: the neck-hold facing write stays off in a hold
         bodyTurn = FacingWithNeck(a1, h, g_s.folded, dt);
     } else {
+        g_neck.have = false; // discard a stale turn after a cutscene, pipe, climb or controller change
         PublishTorso(0.0f, false);
         bodyTurn = ActualBodyTurn(a1, g_s.folded);   // the root may still sit off the look while the engine chases it back
     }
@@ -23217,7 +22942,7 @@ void Before(uintptr_t a1, float h, float dt)
             "read 0.00) | head yaw %+.2f, folded %+.2f | body-facing delta %+.1f deg | self-check %s | reported head position "
             "turned by %+.1f deg | elbow axis vs root max %.1f deg, at rest %.1f deg (-1 = no sample) | check re-latched for the "
             "stick %ld, held for the root %ld (this player) | neck hold (hand twist removed) %lld updates, gap min %+.1f max %+.1f "
-            "deg, at the %.0f deg range %lld, re-centring (walking) %lld, reset (jump / new player) %lld, facing write faults %lld",
+            "deg, clamped %lld, re-centring (moving) %lld, reset %lld, facing write faults %lld",
             on ? 1 : 0, g_folded, g_paused, static_cast<unsigned long long>(g_pausedVtRva), g_off, g_selFaults,
             g_faults, g_maxStep, g_maxResume, g_maxAddend, h, g_s.folded, static_cast<float>(g_bfDeltaCdeg) / 100.0f,
             g_bfVerdict < 0 ? "WAITING (no root yaw yet)"
@@ -23225,7 +22950,7 @@ void Before(uintptr_t a1, float h, float dt)
             HeadFollowFoldedForSolve(nullptr),   // what ovr_GetTrackingState turns the position by (decouple active here)
             bfAx < 0 ? -1.0f : static_cast<float>(bfAx) / 100.0f,
             bfAxRest < 0 ? -1.0f : static_cast<float>(bfAxRest) / 100.0f, static_cast<long>(g_bfRelatchStick),
-            static_cast<long>(g_bfHeldByRoot), g_tN, g_nhMin, g_nhMax, headfollow::kNeckRangeDeg, g_nhClamped, g_nhWalking,
+            static_cast<long>(g_bfHeldByRoot), g_tN, g_nhMin, g_nhMax, g_nhClamped, g_nhWalking,
             g_nhResets, g_tFaults);
         g_winStart = now;
         g_folded = g_paused = g_off = g_selFaults = g_faults = 0;
@@ -23452,11 +23177,10 @@ void __fastcall Hook(void* self, float dt, char reset)
     const uintptr_t a1 = reinterpret_cast<uintptr_t>(self);
     const bool yawOn = HeadYawDecoupleActive();
     const bool pitchOn = LookPitchAnchor > 0 && lookpitch::g_select;
-    const bool snapOn = ComfortTurnMode == 1 && snap::g_select;
     // trace 20261205_1815: a pole turn queued by climbing.cpp (one LONG read per player update; nothing else when the queue is empty)
     const bool climbOn = snap::g_select && climbturn::Pending();
     bool isLocal = false;
-    if ((yawOn || pitchOn || snapOn || climbOn) && g_isOwner) {
+    if ((yawOn || pitchOn || climbOn) && g_isOwner) {
         if (!CallIsOwner(a1 + 0x28, isLocal)) {
             isLocal = false;
             ++g_ownerFault;
@@ -23474,23 +23198,9 @@ void __fastcall Hook(void* self, float dt, char reset)
     if (pitchOn && isLocal) {
         lookpitch::Anchor(a1);
     }
-    // trace 20261210_2050: on the game's own pipe / pole the right stick turns the view only (poleview above). Off a pipe this is
-    // false and every line below runs exactly as before.
     const bool pole = local && poleview::Begin(a1);
-    if (snapOn && isLocal) {
-        if (pole) {
-            poleview::TakeSnaps();   // the ladder owns the look - snap::Apply would drop them; they turn the view only
-        } else {
-            snap::Apply(a1);
-        }
-    }
     if (climbOn && isLocal) {   // trace 20261205_1815: the pole turn's view part (snap's own write, + = right)
         climbturn::Apply(a1);
-    }
-    if (pole) {
-        poleview::StickStep(dt);
-    } else if (local) {
-        poleview::HandOver(a1);   // nothing unless an offset is left from a hold
     }
     follow::g_poleHold = pole;
     if (isLocal && !yawOn && ComfortBodyFollowsHead && !follow::g_saidRefused) {
@@ -23522,16 +23232,11 @@ void __fastcall Hook(void* self, float dt, char reset)
             g_added = 0.0f;
             g_addedObj = 0;
         }
-        if (poleview::g_obj == a1) {   // trace 20261210_2050: the pole offset lived only in that addend
-            poleview::Drop("the player is no longer the local one with the decouple active");
-            poleview::g_obj = 0;
-        }
         return;
     }
     lookspring::After(a1, cutscene::g_vt);   // the buggy's look spring skipped (VehicleController only) - before D2 re-adds the head
     // D2: the camera-only part of the head yaw - all of h with comfort_body_follows_head off, h - folded with it on.
-    // trace 20261210_2050: + the pole view's offset (0 off a pipe unless a hand-over is still waiting).
-    const float add = follow::g_addend + poleview::g_offset;
+    const float add = follow::g_addend;
     const float before = *cam;
     *cam = before + add;
     g_added = add;
@@ -23728,7 +23433,7 @@ void Install(HMODULE gd)
 // off, the game's code is never touched. lookenable's detour (INV-329) goes in with it.
 void Install()
 {
-    if (g_installed || !(HeadYawDecoupleActive() || LookPitchAnchor > 0 || ComfortTurnMode == 1)) { return; }
+    if (g_installed || !(HeadYawDecoupleActive() || LookPitchAnchor > 0)) { return; }
     HMODULE gd  = GetModuleHandleA("gamedll_x64_rwdi.dll");
     HMODULE eng = GetModuleHandleA("engine_x64_rwdi.dll");
     if (!gd || !eng) { return; }
@@ -23738,9 +23443,8 @@ void Install()
         InterlockedExchange(&g_live, -1);
         LOG("boneblend: [CAMYAW] *** D2 NOT INSTALLED - IGSObject::GetNetIsOwner is not exported by "
             "engine_x64_rwdi.dll, so the local player cannot be told apart. The head yaw will NOT reach "
-            "the camera (decouple %d), the look-pitch anchor will NOT run (look_pitch_anchor %d) and snap turn "
-            "will NOT run (comfort_turn_mode %d - the right stick stays smooth). ***",
-            HeadYawDecoupleActive() ? 1 : 0, LookPitchAnchor, ComfortTurnMode);
+            "the camera (decouple %d), the look-pitch anchor will NOT run (look_pitch_anchor %d). ***",
+            HeadYawDecoupleActive() ? 1 : 0, LookPitchAnchor);
         return;
     }
     if (LookPitchAnchor > 0) {
@@ -23749,8 +23453,7 @@ void Install()
         lookpitch::g_select = reinterpret_cast<lookpitch::SelectFn>(lookpitch::g_gd +
                                                                     lookpitch::LoadedRva(lookpitch::kSelectRva));
     }
-    // Snap's own copy, resolved whenever the detour goes in, so comfort_turn_mode can be switched to snap mid-session
-    // (the hook tests it every update) without touching look_pitch_anchor's switch.
+    // Physical head follow needs the selector even when pitch anchoring is off.
     snap::g_gd = reinterpret_cast<uintptr_t>(gd);
     snap::g_select = reinterpret_cast<snap::SelectFn>(snap::g_gd + lookpitch::LoadedRva(lookpitch::kSelectRva));
     lookspring::Resolve(reinterpret_cast<uintptr_t>(gd));   // ONCE, before the detour can run (three section scans - never per frame)
@@ -23765,20 +23468,8 @@ void Install()
         if (!committed) { Sleep(2); }
     }
     InterlockedExchange(&g_live, (ok && committed) ? 1 : -1);
-    LOG("boneblend: [CAMYAW] D2 detour on the camera-look chase (gamedll+0x%llX) prepared=%s committed=%s "
-        "after %d attempt(s), GetNetIsOwner at %p | serving: head-yaw decouple %d, look_pitch_anchor %d, "
-        "comfort_turn_mode %d%s",
-        static_cast<unsigned long long>(kRva), ok ? "OK" : "FAILED", committed ? "yes" : "NO", attempts,
-        reinterpret_cast<void*>(g_isOwner), HeadYawDecoupleActive() ? 1 : 0, LookPitchAnchor, ComfortTurnMode,
-        (ok && committed) ? "" : " - *** NOT LIVE: no head yaw in the camera, no look-pitch anchor and no snap turn "
-                                 "(the right stick stays smooth); turn head_yaw_decouple and look_pitch_anchor off ***");
-    // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-    LOG("boneblend: [SNAP] ARMED (logged unconditionally at the detour install) - detour %s | comfort_turn_mode %d "
-        "(%s), comfort_snap_angle %d = %.0f deg, comfort_snap_repeat_ms %d | a snap adds the angle to +4460/+4468/"
-        "+4588/+4592 of the LOCAL player, + = right",
-        (ok && committed) ? "LIVE" : "NOT LIVE - snaps cannot be applied this session", ComfortTurnMode,
-        ComfortTurnMode == 1 ? "snap" : "smooth", ComfortSnapAngle, snapturn::AngleDeg(ComfortSnapAngle),
-        ComfortSnapRepeatMs);
+    LOG("boneblend: [CAMYAW] physical turning only, prepared=%s committed=%s after %d attempts",
+        ok ? "OK" : "FAILED", committed ? "yes" : "NO", attempts);
     lookenable::Install(gd);
 }
 
@@ -23906,21 +23597,8 @@ void Install()
 
 }  // namespace shakeyaw
 
-// ===== WALK FOLLOWS THE LOOK (docs/superpowers/specs/2026-11-18-walk-follows-look-design.md §2 + §3a; trace
-// docs/traces/20261118_1507_walk_follows_look.md; INV-652 addenda 1-3) =====
-// Torso from controllers turns the ROOT toward the hands (up to 40 deg) and walking is the root's frame (INV-652), so an arm held
-// out steered walking (users: "having their arm out whilst moving, is moving them in that direction"). Jay: no stick correction -
-// walking (and the dodges, Jay: "Back to my view then") follows the LOOK at the game's own walk call; the body keeps its twist.
-// One detour on gamedll +ED2040 (the walk-speed setter). Only the call returning to +BA3A7D (the player walk +BA2B20's single call)
-// is considered; for the local player the fold last published, while that fold folded with the torso written under 100 ms ago,
-// with the active IMoveController == MoveController, headfollow::WalkOnLook rebuilds the world vector on the look (+4468) after
-// checking it equals root3x3 * local (player+4616) - else the call passes through untouched, counted by reason. The original is
-// called with a LOCAL copy; the caller's buffer, player+4616 and every field are never written.
-// COST: every +ED2040 call (three callers) one _ReturnAddress compare. On the player's call (once per player update): two
-// interlocked reads + one 64-bit read, GetTickCount64, one +BA2980 call (the <= 10-entry table walk +BA2B20 itself makes), one
-// GetWorldXform, four float reads, two sincos, ~40 flops. LOG: install line, FIRST line, a 5 s line only with activity or a refusal
-// plus a once-a-minute heartbeat.
-// [LOADBEARING: WALK-FOLLOWS-LOOK] with comfort_body_follows_head on, the only thing keeping a held-out arm from steering walking.
+// Redirect the validated player walk vector to the same heading as the torso.
+// The original still owns traversal, unknown controllers and stale samples.
 namespace walklook {
 
 constexpr uintptr_t kRva          = 0xED2040;   // sub_180ED2040 (wk1_out.txt) - the walk-speed setter, three callers
@@ -24021,7 +23699,11 @@ Reason Decide(uintptr_t a1, const float* w, float* send)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return kFault;
     }
-    const headfollow::WalkOut o = headfollow::WalkOnLook(m, l, w, look);
+    const LONG gapBits = InterlockedCompareExchange(&camyaw::follow::g_pubTorsoGapBits, 0, 0);
+    float gapXr = 0.0f;
+    memcpy(&gapXr, &gapBits, sizeof(gapXr));
+    const float travel = look + headfollow::FacingGap(gapXr, HeadYawDecoupleFlipLatched());
+    const headfollow::WalkOut o = headfollow::WalkOnLook(m, l, w, travel);
     if (o.checkErr >= 0.0f) { Bump(&g_maxErrUm, static_cast<LONG>(fminf(o.checkErr * 1.0e6f, 2.0e9f))); }
     if (InterlockedCompareExchange(&g_saidFirst, 1, 0) == 0) {
         // [PROBE: WALKLOOK] gate=comfort_body_follows_head  site=HEADSET  log-only=no
@@ -26183,35 +25865,6 @@ void Install()
 
 }  // namespace
 
-// Snap turn's dlvr-scope entry points (boneblend.h). The state lives in camyaw::snap, in the anonymous namespace above.
-void SnapTurnQueue(int dir)
-{
-    if (ClimbInputOwned()) {
-        InterlockedExchange(&camyaw::snap::g_steps, 0);
-        InterlockedExchange64(&camyaw::snap::g_queuedMs, 0);
-        return;
-    }
-    // Time first, then the step: the hook exchanges the steps out and then reads the time, so it never pairs a
-    // fresh step with an older time than the one written for it.
-    InterlockedExchange64(&camyaw::snap::g_queuedMs, static_cast<LONGLONG>(GetTickCount64()));
-    InterlockedExchangeAdd(&camyaw::snap::g_steps, dir > 0 ? 1 : -1);
-}
-
-// trace 20261210_2050 (camyaw::poleview): the pad poll's side of the pipe-hold view turn. COST: one interlocked read / two writes.
-bool PoleViewActive()
-{
-    return InterlockedCompareExchange(&camyaw::poleview::g_live, 0, 0) != 0;
-}
-
-void PoleViewStick(float x, bool centred)
-{
-    LONG bits = 0;
-    static_assert(sizeof(bits) == sizeof(x), "float is 32-bit");
-    memcpy(&bits, &x, sizeof(bits));
-    InterlockedExchange(&camyaw::poleview::g_stickBits, bits);
-    if (centred) { InterlockedIncrement(&camyaw::poleview::g_padCentred); }
-}
-
 // trace 20261205_1815: the pole turn's view part (camyaw::climbturn). Game tick thread (climbing.cpp's pole block).
 bool ClimbTurnLive()
 {
@@ -26228,18 +25881,6 @@ void ClimbTurnTake(long& appliedMdeg, long& droppedMdeg)
 }
 long ClimbTurnPendingMdeg() { return InterlockedCompareExchange(&camyaw::climbturn::g_pendingMdeg, 0, 0); }
 
-int SnapTurnStatus(const char** why)
-{
-    const LONG live = camyaw::g_live;
-    if (why) {
-        *why = live == 1 ? "live"
-             : live < 0 ? "the camyaw detour FAILED to install this session - see the camyaw line"
-                        : "the camyaw detour is not installed yet - it installs from the rig tick (BoneBlendTick), "
-                          "which needs diag_bone_blend_probe=1 and the game module loaded";
-    }
-    return live == 1 ? 1 : (live < 0 ? -1 : 0);
-}
-
 // comfort_body_follows_head's status, by NAME, outside the rig: camyaw::follow only runs inside the detour, so a run
 // with the rig off or the detour refused would otherwise print no HEADFOLLOW line at all (spec §4: refuse by name).
 // Called every pad poll (ovr2xr.cpp, before the vr_turn block); logs once per status change. Pad thread only.
@@ -26253,7 +25894,7 @@ void HeadFollowStatusTick()
     if (st == s_last) { return; }
     s_last = st;
     static const char* const kWhy[5] = {
-        "OFF - the head is a view only; the character turns with the stick alone",
+        "OFF - physical steering unavailable",
         "NOT LIVE - head_yaw_decouple is not active (it latches in a VR session), so the engine turns the body with the "
         "head its own way and nothing is folded",
         "LIVE - the camyaw detour is in; the body follows the head while LookController owns the look (5 s lines follow)",
@@ -34105,7 +33746,7 @@ void YawStickGate(bool isLeft, float rootYaw, float a, float& bodyYaw, const flo
     g_ygHave[s] = true;
     float sx = 0.0f, sy = 0.0f;
     const bool stickOk = GetControllerStick(kRightHand, sx, sy);
-    const bool turning = !stickOk || fabsf(sx) > 0.20f;
+    constexpr bool turning = false; // RX never selects the fast turn path, even when a menu owns it
     const float target = turning ? 1.0f : 0.0f;
     const float rampS  = (RigYawGateRampMs > 1.0f ? RigYawGateRampMs : 1.0f) / 1000.0f;
     const float stepG  = static_cast<float>(dt) / rampS;
@@ -34783,7 +34424,7 @@ void EyePointApply(__int64 a1)
     if (!player) { InterlockedIncrement64(&g_epNoLatch); return; }
     if (static_cast<uintptr_t>(a1) != player) { InterlockedIncrement64(&g_epNotPlayer); return; }
     // [LOADBEARING: physical_crouch_enable] the duck factor physcrouch decides on
-    if (PhysicalCrouchEnable) { EpPhysCrouch(a1); }
+    if (PhysicalCrouchEnable || ComfortBodyFollowsHead) { EpPhysCrouch(a1); }
     // STANDING-VALUE GUARD's climb sample: every player call, before the face-bone check (a climb's face offset can exceed it).
     const ULONGLONG nowEp = GetTickCount64();
     if (ItemHideByState) {

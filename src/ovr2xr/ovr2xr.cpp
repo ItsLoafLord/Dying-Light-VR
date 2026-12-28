@@ -97,7 +97,6 @@
 #include "loadscreen.h"
 #include "watchwrite.h"   // WatchExecSayOrphans - the U-26 orphan-trap count on the 600-frame line
 #include "settings.h"
-#include "snap_logic.h"
 #include "menutap_logic.h"  // the left menu button's tap / hold machine + the co-op teleport latch (INV-745)
 #include "menuchord_logic.h"  // SteamVR: X + Y together = the menu button (trace 20261118_1047_steamvr_xy_menu_chord)
 #include "fovtable_logic.h"   // first-launch FOV rows (no hmd_cache.txt yet)
@@ -1116,13 +1115,6 @@ bool  g_vrSprint = true;
 //      vr_sprint and Sprint bound to L3. tree=INERT at 0. HEADSET.
 bool  g_vrArmSwingSprint = false;
 bool  g_vrMove = true;
-// Camera/body decoupling: counter-rotate injected movement by head yaw so
-// looking around never curves where the character travels. See the block in
-// dlvr_FilterScePad for the full derivation.
-bool  g_vrDecoupleMove = true;
-// Max counter-rotation in degrees. A compromise, not a preference: the game
-// drops sprint when the stick stops reading near-forward. See CLAUDE.md.
-float g_vrDecoupleMaxDeg = 30.0f;
 // Auto-install the aim hook in OBSERVE-ONLY mode (AimHookOverride stays off),
 // so the game's own unmodified ComputeShootDir output is logged without
 // needing the overlay mid-test. For the grapple-hook aim investigation.
@@ -1132,7 +1124,6 @@ bool  g_aimHookAutoObserve = false;
 // an overlay-only one because every in-headset test is run with the overlay
 // closed, and the overlay is the only other way to reach AimHookOverride.
 bool  g_vrAimRedirect = true;
-bool  g_vrTurn = true;
 // 1:1 physical parity with a real gamepad's face buttons - see
 // dlvr_FilterScePad for the Cross/Circle/Square/Triangle bit mapping. Same
 // "confirmed by genre convention, not yet independently verified in-game"
@@ -1339,12 +1330,7 @@ const char* const kMeleePoseDrive[] = {
     "position + cWorld", "position + hand bone"
 };
 const char* const kMeleeHand[]   = { "right", "left" };
-// comfort_turn_mode / comfort_snap_angle (the VR Comfort tab). The angle list IS snapturn::AngleDeg's table.
-const char* const kTurnMode[]    = { "smooth", "snap" };
-const char* const kSnapAngle[]   = { "15 deg", "30 deg", "45 deg", "60 deg", "90 deg" };
 const char* const kCalibPosture[] = { "Standing", "Seated" };   // calib_posture (calibscreen.cpp, build A)
-static_assert(sizeof(kSnapAngle) / sizeof(kSnapAngle[0]) == dlvr::snapturn::kAngleCount,
-              "kSnapAngle must list exactly snapturn::AngleDeg's angles");
 // Order must match MeleeSwingMode's use in swing.cpp.
 const char* const kMeleeSwingMode[] = { "off (nothing installed)", "detect only (never hits)", "hit (full B1)" };
 
@@ -1683,52 +1669,28 @@ const Setting kSettings[] = {
             "behind a fast head turn. 0 disables the filtering even with the "
             "toggle on. Default 60 is deliberately light - raise it only if "
             "the aim still looks jittery, lower it if turning feels laggy."),
-    S_BOOL("vr_decouple_move", g_vrDecoupleMove,
-           "Decouple movement from head look", "Controller Bindings",
-           "Counter-rotates the injected left stick by the head's yaw, so "
-           "pushing forward travels along your BODY's forward regardless of "
-           "where you are looking. Fixes head-turn curving your movement "
-           "while running. Needs vr_move on. See CLAUDE.md."),
-    S_FLOAT("vr_decouple_max_deg", g_vrDecoupleMaxDeg, 0.0f, 90.0f,
-            "Decouple: max correction (deg)", "Controller Bindings",
-            "KNOWN COMPROMISE, not a preference. The game only sustains "
-            "sprint while the stick reads near-forward, and the correction "
-            "necessarily makes it non-forward - so a full correction drops "
-            "your sprint whenever you turn your head. Clamping keeps sprint "
-            "alive at the cost of leaving some curve at large head angles. "
-            "90 = full correction (best straightness, breaks sprint), 0 = "
-            "off. The real fix is engine-side; see CLAUDE.md."),
     S_BOOL("vr_move", g_vrMove, "Left stick movement", "Controller Bindings",
            "Drive the scePad left-stick X/Y bytes the engine reads for movement from "
            "the LEFT-hand VR controller's own thumbstick, the same injection technique "
            "as vr_trigger_fire below. Overwrites the real left stick outright rather "
            "than blending - unlike the trigger's max()-with-real-pad approach, a "
            "bipolar movement axis has no sensible way to combine two sources."),
-    S_BOOL("vr_turn", g_vrTurn, "Right stick turning", "Controller Bindings",
-           "Drive the scePad right-stick X byte (turning) from the RIGHT-hand VR "
-           "controller's own thumbstick X axis. Smooth or snap is chosen on the VR Comfort "
-           "tab (comfort_turn_mode); this is the master for both. Right-stick Y (pitch) is "
-           "deliberately left untouched here - see block_pad_pitch for that axis."),
-    S_ENUM("comfort_turn_mode", ComfortTurnMode, "Turning", "VR Comfort",
-           "SNAP turns you a fixed angle per flick of the right stick - the comfortable option, and the default. "
-           "SMOOTH turns continuously, at the game's own stick speed. Snap needs the rig running "
-           "(diag_bone_blend_probe=1); until its hook is in, the stick stays smooth and the log says why.",
-           kTurnMode),
-    S_ENUM("comfort_snap_angle", ComfortSnapAngle, "Snap angle", "VR Comfort",
-           "How far one flick turns you. 30 degrees is the standard; 45 and 90 are common elsewhere, 15 is fine "
-           "grained. Stored in the file as the list position: 0=15, 1=30, 2=45, 3=60, 4=90.",
-           kSnapAngle),
-    // BETA (2026-10-19, Jay: "Package that with the toggle available for the beta build"): the DEV help text's last sentence
-    // named a diag setting - removed here (leak hardening 6.4); src/ keeps it.
+    // Keep the old key locked on for existing profiles. These are the only steering controls.
+    S_BOOL_LOCKED("comfort_body_follows_head", ComfortBodyFollowsHead, "Body follows head", "VR Comfort",
+           "Physical turning is always active."),
+    S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
+          "Standing deadzone (degrees)", "VR Comfort", "Free look while standing. The body follows the part of a turn beyond this angle."),
+    S_INT("comfort_deadzone_walk_deg", ComfortFollowAngles.walk, 0, 40,
+          "Walking deadzone (degrees)", "VR Comfort", "Walk straight during small glances. Turn farther to bring your body and movement around."),
+    S_INT("comfort_deadzone_sprint_deg", ComfortFollowAngles.sprint, 0, 40,
+          "Sprinting deadzone (degrees)", "VR Comfort", "A smaller angle follows deliberate turns sooner while sprinting."),
+    S_INT("comfort_deadzone_crouch_deg", ComfortFollowAngles.crouch, 0, 40,
+          "Crouching deadzone (degrees)", "VR Comfort", "Applies to physical and button crouching, including while moving."),
     // plan 2026-11-10-buggy-wheel-and-key Task 2 (Jay 2026-11-10 (14): "A toggle in the VR Comfort tab"; shipped ON - his Tier C pick).
     S_BOOL("buggy_hand_steer", dlvr::BuggyHandSteer, "Hands on the buggy", "VR Comfort",
            "ON: in the buggy, grip the steering wheel with either hand to steer - the stick still steers whenever no hand is on "
            "the wheel - and turn the key with your right hand to start the engine. OFF: the buggy drives as in the base game. "
            "Takes effect at the next launch."),
-    S_BOOL("comfort_body_follows_head", ComfortBodyFollowsHead, "Body follows head", "VR Comfort",
-           "ON: turning your head or your whole body turns your character with it, instantly, and pushing the stick "
-           "forward walks you where you are looking. OFF: your head is only a view - the character turns with the "
-           "stick alone. Aim and the grapple stay on your hands either way. Changes take effect at once."),
     // LOCKED ON 2026-11-09 (Jay, RUN SY1: "That's fixed it" -> "probably best off having it shipped as is. Verified, lock & hide the
     // setting") - never read from the file, never drawn; ships at the compiled true. See CameraShakeYawOff's [DEP:] in boneblend.cpp.
     S_BOOL_LOCKED("comfort_camera_shake_yaw_off", dlvr::CameraShakeYawOff, "Steady view when firing", "VR Comfort",
@@ -1796,7 +1758,7 @@ const Setting kSettings[] = {
            "hold one the holsters are as for Right. Right: as before. Changes take effect at once.", kLeftRight),
     // trace 20261220_2010 (Jay 2026-12-20: "Separate option for it"; GitHub issue 64). controllers.cpp PadSwapPoll.
     S_BOOL("swap_sticks_buttons", dlvr::SwapSticksButtons, "Swap Sticks & Buttons", "VR Comfort",
-           "For left-handed players. ON: the right stick moves you and its click sprints, the left stick turns you, and A / B trade "
+           "For left-handed players. ON: the right stick moves you and its click sprints, and A / B trade "
            "places with X / Y. Grips and triggers stay where they are. Menus keep the normal layout. Works with either Dominant Hand. "
            "The Controls tab then shows the buttons you press. Buttons you moved there yourself are swapped too. On SteamVR the menu "
            "shortcut X + Y becomes A + B while playing. Changes take effect at once."),
@@ -1862,10 +1824,6 @@ const Setting kSettings[] = {
     S_BOOL_LOCKED("calib_screen_auto", dlvr::CalibScreenAuto, "Calibration screen at start-up", "VR Comfort",
            "Opens the arm calibration screen by itself at the main menu when you have not calibrated yet (no saved "
            "calibration). It can always be skipped with B, and opened any time from 'Calibrate my arms'."),
-    // LOCKED AT 0 2026-10-18 (Jay: "Hide comfort_snap_repeat_ms"; hiding is a lock, and 0 was his pick) - one snap per flick.
-    S_INT_LOCKED("comfort_snap_repeat_ms", ComfortSnapRepeatMs, 0, 1000, "Snap repeat while held (ms)", "VR Comfort",
-          "0 = one snap per flick: let the stick back to centre to snap again. Above 0, holding the stick keeps "
-          "snapping every this many milliseconds (250-400 is usual)."),
     // Group "Arm fit" (2026-10-13, Jay: "those should be in the rigging tab itself, not VR comfort ... these are fixes"; then "Move
     // rig_arm_fit to the rigging tab aswell. Only Arm Calibration should stay in VR comfort"): a rig_ key outside the VR Comfort
     // group is filed to the Rigging tab by TabForSetting (overlay.cpp). The calibration itself is a node DrawComfortTab draws.
@@ -12791,13 +12749,6 @@ extern "C" __declspec(dllexport) void dlvr_FilterGamepad(void* state)
     }
 }
 
-// Snap turn, the pad side - see ComfortTurnMode's [DEP:] marker (boneblend.cpp) and SPEC-VR-COMFORT-2026-09-30 §5.
-// Returns true when snap owns the right stick this poll: the X byte the GAME reads is centred (so the engine's own
-// smooth turn never runs) and a flick queues one snap for camyaw::Hook. Returns false - and the caller's smooth path
-// runs exactly as before - in smooth mode AND whenever the camyaw detour is not live, so a missing hook can never leave
-// the player with no turning at all. Each status change is logged once, by name.
-// COST per poll: one volatile load, a few compares; the edge detector is snap_logic.h's pure Edge.
-//
 // Lockpicking, the snap side (2026-10-24; a tester: "the right one didn't move so I could place the pin, but not rotate the
 // barrel"; Jay, headset: "Confirmed, Snap turn is bugged for lockpicking"). The lock's barrel reads ONE action,
 // _ACTION_LOCKPICKING_SCREWDRIVER_LEFT (id 0xC9, stored at gamedll +73029; read only by +784DE0, from 0.3 up), which
@@ -13167,74 +13118,6 @@ static void InventoryBlockTick(ULONGLONG now)
     g_invHeldN = 0;
 }
 
-static bool SnapTurnFilter(unsigned char* p, float rx)
-{
-    static dlvr::snapturn::Edge s_edge;
-    if (dlvr::ClimbInputOwned()) {
-        s_edge.Reset();
-        p[0x06] = 128;
-        return true;
-    }
-    static int s_lastMode = -1;
-    static int s_lastStatus = -2;
-    const int mode = dlvr::ComfortTurnMode;
-    if (mode != 1) {
-        if (mode != s_lastMode) {
-            s_lastMode = mode;
-            s_lastStatus = -2;
-            // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-            LOG("snapturn: [SNAP] comfort_turn_mode=%d - SMOOTH turning, the right stick goes to the game unchanged",
-                mode);
-        }
-        s_edge.Reset();
-        return false;
-    }
-    const char* why = nullptr;
-    const int st = dlvr::SnapTurnStatus(&why);
-    if (mode != s_lastMode || st != s_lastStatus) {
-        s_lastMode = mode;
-        s_lastStatus = st;
-        // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-        LOG("snapturn: [SNAP] comfort_turn_mode=1 (snap %.0f deg, repeat %d ms): %s%s",
-            dlvr::snapturn::AngleDeg(dlvr::ComfortSnapAngle), dlvr::ComfortSnapRepeatMs,
-            st == 1 ? "LIVE - the right stick now SNAPS and the game sees it centred" : "NOT LIVE - ",
-            st == 1 ? "" : why);
-        if (st != 1) {
-            LOG("snapturn: [SNAP] ... until it is live the right stick stays SMOOTH, exactly as comfort_turn_mode=0");
-        }
-    }
-    if (st != 1) {
-        s_edge.Reset();
-        return false;
-    }
-    // [LOADBEARING: snap lockpick pass-through] `if (lockpick) { s_edge.Reset(); return false; }` - without it the
-    // lock's barrel never turns in snap mode (this function centres the only byte +784DE0 reads, ovr2xr.cpp p[0x06]).
-    static int s_lastLockpick = -1;   // -1 = not evaluated yet: the first evaluation logs unconditionally
-    int lpActive = -1, lpBlocks = -1;
-    const bool lockpick = SnapLockpickRunning(&lpActive, &lpBlocks);
-    if ((lockpick ? 1 : 0) != s_lastLockpick) {
-        const bool first = s_lastLockpick < 0;
-        s_lastLockpick = lockpick ? 1 : 0;
-        // [PROBE: SNAP] gate=comfort_turn_mode  site=HEADSET  log-only=no
-        LOG("snapturn: [SNAP] lockpick pass-through %s - LockpickController active byte %d, Player-target blocks %d "
-            "(-1 = not read): %s",
-            first ? "ARMED (first poll, logged unconditionally)" : (lockpick ? "ON" : "OFF"), lpActive, lpBlocks,
-            lockpick ? "the right stick X goes to the game (the lock's barrel), no snaps"
-                     : "snap owns the right stick");
-    }
-    if (lockpick) {
-        s_edge.Reset();   // re-primed on the way out: a stick still held from the barrel fires no snap
-        return false;
-    }
-    const int dir = s_edge.Update(rx, GetTickCount64(), static_cast<unsigned long long>(
-                                          dlvr::ComfortSnapRepeatMs > 0 ? dlvr::ComfortSnapRepeatMs : 0));
-    if (dir != 0) {
-        dlvr::SnapTurnQueue(dir);
-    }
-    p[0x06] = 128;   // centred - the same byte stickToByte(0.0f) produces
-    return true;
-}
-
 // melee_r2_suppress - see g_meleeR2Suppress's [DEP:] marker. Called from dlvr_FilterScePad AFTER vr_trigger_fire, so
 // p[0x09] already holds max(real pad, VR trigger). Zeroes only the byte the GAME reads; GetControllerTrigger is not
 // touched, so the mod can still use the VR trigger. Bindings, shipped DW/Data0.pak data/scripts/inputs/inputs_pad.scr
@@ -13364,13 +13247,6 @@ bool MenuPassBegin()
     }
     if (on) { ++g_mp.polls; }
     return on;
-}
-
-// In a menu the right stick X is not run through the snap filter; counted when snap mode would have centred it. Returns true.
-bool MenuPassSnap(float rx)
-{
-    if (dlvr::ComfortTurnMode == 1 && fabsf(rx) > 0.1f) { ++g_mp.snap; }
-    return true;
 }
 
 // After the byte rules: in a menu, undo what they changed (counted per field). An L2 the throwable holds stays (INV-566).
@@ -13643,17 +13519,15 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     // a unipolar trigger where "whichever pulled harder" is well-defined.
     const bool gameMenu = MenuPassBegin();
     int lockController = -1, lockBlocks = -1;
-    const bool lockpicking = (dlvr::ClimbingEnable || g_vrArmSwingSprint) &&
-        SnapLockpickRunning(&lockController, &lockBlocks);
+    const bool lockpicking = SnapLockpickRunning(&lockController, &lockBlocks);
     const bool physicalBlocked = gameMenu || lockpicking || dlvr::OverlayVisible() || dlvr::CalibScreenActive();
     // Swap Sticks & Buttons (trace 20261220_2010): before the stick and face-button reads below. The normal layout in every menu: in-game,
     // main (published state 1), a pause dialog, the mod menu, the calibration screen. The sprint click above is read before this - the
     // mapping changes only with no click down, so that order cannot split a press. COST: a few volatile / cached reads.
-    {
-        unsigned menuAge = 0;
-        const bool mainMenu = dlvr::uipin::PublishedMenuState(&menuAge) == 1 && menuAge <= 250;
-        dlvr::PadSwapPoll(gameMenu || mainMenu || dlvr::uipin::GamePausedForMenu() || dlvr::OverlayVisible() || dlvr::CalibScreenActive());
-    }
+    unsigned menuAge = 0;
+    const bool mainMenu = dlvr::uipin::PublishedMenuState(&menuAge) == 1 && menuAge <= 250;
+    const bool menuInput = gameMenu || mainMenu || dlvr::uipin::GamePausedForMenu();
+    dlvr::PadSwapPoll(menuInput || dlvr::OverlayVisible() || dlvr::CalibScreenActive());
     auto stickToByte = [](float v) -> unsigned char {
         return static_cast<unsigned char>(128 + static_cast<int>(std::clamp(v, -1.0f, 1.0f) * 127.0f));
     };
@@ -13678,79 +13552,8 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     if (g_vrMove) {
         float lx = 0.0f, ly = 0.0f;
         if (dlvr::GetControllerStick(dlvr::kLeftHand, lx, ly)) {
-            // ---- CAMERA / BODY DECOUPLING (2026-09-05) ----------------------
-            //
-            // The problem: turning your head while running curves where the
-            // character actually goes. Root cause, confirmed from the logs
-            // this session: the game DOES call ovr_GetTrackingState (8
-            // distinct threads) and its RenderPose echo carries real values
-            // (+-0.0320 = the IPD half-offset, -1.108 = head height) - so it
-            // reads the head pose from us, applies it to its own camera, and
-            // derives movement direction from that camera. Note this
-            // contradicts the older note in CLAUDE.md claiming the game never
-            // calls those functions and RenderPose is permanently zero; that
-            // was true of an earlier build state and is not true now.
-            //
-            // Simply withholding head yaw does not work - the game must
-            // render with head orientation or the view stops tracking. But we
-            // do not have to fight that at all, because we own the stick
-            // values. The game computes
-            //     worldDir = rotate(stick, cameraYaw),  cameraYaw ~ bodyYaw + headYaw
-            // so injecting a counter-rotated stick
-            //     stick'   = rotate(stick, -headYaw)
-            // makes the head term cancel exactly:
-            //     worldDir = rotate(stick, bodyYaw)
-            // i.e. push forward and you travel along the BODY's forward no
-            // matter where you are looking. Pure math in our own filter - no
-            // hooks, no engine mutation, nothing that can crash.
-            //
-            // headYaw here is the head's yaw in play space, which IS the
-            // offset from body-forward: the body only ever turns via the
-            // vr_turn injection below, and that turn is applied by the game
-            // to its own camera, so it is common to both sides and cancels.
-            // In an in-game menu the left stick pans / moves the cursor: no head-yaw rotation (game-menu pass-through, C).
-            if (gameMenu && g_vrDecoupleMove && (fabsf(lx) > 0.1f || fabsf(ly) > 0.1f)) { ++g_mp.decouple; }
-            if (g_vrDecoupleMove && !gameMenu) {
-                const XrQuaternionf& h = dlvr::LastReportedHead();
-                // Yaw about Y from the quaternion, standard extraction.
-                const float headYaw = atan2f(2.0f * (h.w * h.y + h.x * h.z),
-                                             1.0f - 2.0f * (h.y * h.y + h.x * h.x));
-                // CLAMPED - and this is a KNOWN COMPROMISE, not a tuning knob.
-                // See CLAUDE.md, "the sprint conflict". Dying Light only
-                // sustains sprint while the stick reads near-forward. A full
-                // counter-rotation makes the stick point sideways exactly when
-                // you turn your head, so the game decides you have stopped
-                // running straight and drops the sprint - confirmed in play.
-                // Limiting the correction keeps the stick forward ENOUGH to
-                // hold sprint while still cancelling most of the curve for
-                // ordinary glancing. The cost is that large head turns are
-                // only partially corrected, so some curve returns at the
-                // extremes. The real fix is engine-side - make the movement
-                // code read a body yaw we control rather than the render
-                // camera's - and is not something the stick can fake: ANY
-                // correction routed through the stick necessarily makes the
-                // stick non-forward, which is precisely what breaks sprint.
-                const float maxRad = g_vrDecoupleMaxDeg * 0.01745329252f;
-                float correction = -headYaw;
-                if (correction > maxRad)  { correction = maxRad; }
-                if (correction < -maxRad) { correction = -maxRad; }
-
-                const float c = cosf(correction), s = sinf(correction);
-                const float rx2 = lx * c - ly * s;
-                const float ry2 = lx * s + ly * c;
-                lx = rx2;
-                ly = ry2;
-                static int decLog = 0;
-                if ((fabsf(lx) > 0.1f || fabsf(ly) > 0.1f) && (++decLog % 90) == 0) {
-                    LOG_PERIODIC("vr_decouple: headYaw=%.1f deg, applied %.1f deg (clamped at "
-                        "+-%.0f to preserve sprint) -> stick x=%.2f y=%.2f",
-                        headYaw * 57.2957795f, correction * 57.2957795f,
-                        g_vrDecoupleMaxDeg, lx, ly);
-                }
-            }
-            // Torso from controllers turns the body toward the hands; walking along the LOOK is now done at the game's walk call
-            // (boneblend.cpp walklook, 2026-11-18 - docs/superpowers/specs/2026-11-18-walk-follows-look-design.md), not by turning
-            // this stick, so sprint's near-forward check sees the stick as pushed.
+            // Forward the original movement axes. The guarded walk call uses the body
+            // heading directly, leaving the game's forward sprint check intact.
             // Y confirmed inverted 2026-09-02 (pushing the stick forward
             // moved the character backward) - OpenXR's +y-is-forward does
             // not match this buffer's own convention on this axis. Negated
@@ -13769,39 +13572,24 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     dlvr::HeadFollowStatusTick();   // comfort_body_follows_head by name, once per status change (rig off included)
     float wheelX = 0.0f, wheelY = 0.0f;
     const bool wheelOwnsStick = !gameMenu && dlvr::HolsterWheelStick(wheelX, wheelY);   // last poll's wheel (no turn while choosing)
-    // trace 20261210_2050 (boneblend camyaw::poleview): on the game's own pipe / pole hold in SMOOTH mode the right stick X is centred
-    // for the game (its look turn moves the facing, and the facing moves you round the pipe) and handed to the camyaw hook, which turns
-    // the view only. Snap mode keeps SnapTurnFilter (it centres and queues; the hook takes the snaps on the hold). 0 is published in a
-    // game menu, the mod menu or the calibration screen. COST per poll: one interlocked read + one write.
-    float poleRx = 0.0f;
-    bool poleCentred = false;
-    if (g_vrTurn && !wheelOwnsStick) {
+    // No artificial yaw. Filter both the real pad and XR input. Menu and lockpick
+    // controllers need RX. Contextual selection wheels write their axes below.
+    if (!wheelOwnsStick && (menuInput || lockpicking)) {
         float rx = 0.0f, ry = 0.0f;
-        if (!gameMenu && dlvr::ComfortTurnMode != 1 && dlvr::PoleViewActive()) {
-            if (dlvr::GetControllerStick(dlvr::kRightHand, rx, ry)) { poleRx = rx; }
-            p[0x06] = 128;   // centred - the same byte stickToByte(0.0f) produces
-            poleCentred = true;
-        } else if (dlvr::GetControllerStick(dlvr::kRightHand, rx, ry) && (gameMenu ? MenuPassSnap(rx) : !SnapTurnFilter(p, rx))) {
-            p[0x06] = stickToByte(rx);
-            // Right stick Y (pitch) deliberately left untouched - out of
-            // scope for this feature, see block_pad_pitch for that axis.
-            static int turnLogCounter = 0;
-            if (fabsf(rx) > 0.1f && (++turnLogCounter % 60) == 0) {
-                LOG_PERIODIC("vr_turn (scepad): x=%.2f -> byte %u", rx, p[0x06]);
-            }
-        }
+        if (dlvr::GetControllerStick(dlvr::kRightHand, rx, ry)) { p[0x06] = stickToByte(rx); }
+    } else {
+        p[0x06] = 128;
     }
-    dlvr::PoleViewStick((dlvr::OverlayVisible() || dlvr::CalibScreenActive()) ? 0.0f : poleRx, poleCentred);
     // Right stick Y (Controls tab, plan 2026-10-28-controls-rebind Task 5; Jay: "Yes, go ahead" on G3): forwarded so a user can
     // bind actions to right stick up / down. Before this it never reached the game (123,388 archived heartbeats: RY 128 raw AND
     // injected). ONLY with this build's Data3 (AfwData3Allowed = the bootstrap's verdict OURS): its template leaves Look up / down
     // UNBOUND, while an older / stock inputs_pad.scr binds _ACTION_ROTATE_UP/DOWN to AXIS_RY and would tilt the aim. Not in its own
-    // block's way: separate from the turn block above (snap owns THAT block), and skipped while a wheel owns the stick (contextual
+    // block's way: skipped while a wheel owns the stick (contextual
     // wins - it writes p[0x07] itself below). Lockpicking does not read RY (SCREWDRIVER_UP/DOWN "read by nothing", STATE 10-24).
     // Not in a game menu: there RY was 128 too, and a menu's own stick use is not a base bind - forwarding it would change menus
     // for every user, binds or not.
     // COST per poll: one cached static compare (AfwData3Allowed after its first final verdict) + the stick read.
-    if (g_vrTurn && !wheelOwnsStick && !gameMenu && dlvr::AfwData3Allowed()) {
+    if (!wheelOwnsStick && !gameMenu && dlvr::AfwData3Allowed()) {
         float rx = 0.0f, ry = 0.0f;
         if (dlvr::GetControllerStick(dlvr::kRightHand, rx, ry)) {
             p[0x07] = stickToByte(-ry);   // up = stickToByte(-y), the convention the wheel (below) and vr_move (p[0x05]) use

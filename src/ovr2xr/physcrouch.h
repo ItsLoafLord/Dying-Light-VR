@@ -18,6 +18,9 @@ extern bool  DiagPhyscrouchCycle;      // diag_physcrouch_cycle - the FLAT test'
 // scePad poll (the engine's pad-delivery thread). gameMenu = the in-game menu pass-through is on (no new crouch edge then).
 void PhysCrouchPoll(bool gameMenu);
 
+// Last locally applied duck factor, shared by physical and button crouch.
+bool BodyFollowCrouched();
+
 // Game thread, EyePointApply, every player camera update: the applied duck factor (vis+1332), or a negative value when unread.
 void PhysCrouchNoteGame(float duck);
 
