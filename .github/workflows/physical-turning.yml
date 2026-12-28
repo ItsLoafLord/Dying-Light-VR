@@ -1,4 +1,4 @@
-name: Physical turning 1.2.7 Build 03
+name: Physical turning 1.2.7 Build 04
 on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
@@ -22,7 +22,7 @@ jobs:
       - name: Compile Windows installer
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build03.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build03.cs physical\Installer.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build04.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build04.cs physical\Installer.cs
       - name: Test heading, movement, recentering and crouch
         shell: cmd
         run: |
@@ -31,6 +31,7 @@ jobs:
             cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
             %%T.exe || exit /b 1
           )
+          cl /nologo /EHsc /std:c++17 /W4 /Isrc\launcher /Isrc\setup src\tests\body_lock_schema_test.cpp /Fe:body_lock_schema_test.exe || exit /b 1
       - name: Check out the build-only Oculus 1.10 headers
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -67,6 +68,9 @@ jobs:
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
+      - name: Verify visibility and saving zero with the launcher settings code
+        shell: cmd
+        run: body_lock_schema_test.exe physical-build\launcher_schema.json
       - name: Test the compiled window, installation, upgrades and rollback
         timeout-minutes: 3
         run: python physical/test_installer.py profile
@@ -76,6 +80,6 @@ jobs:
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build03-BodyLock-Win64
+          name: DyingLightVR-1.2.7-Build04-LeanLimit-Win64
           path: physical-build/
           if-no-files-found: error

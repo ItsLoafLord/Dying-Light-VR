@@ -54,7 +54,9 @@ for key, default, label, help_text in angles:
                      restart=False, locked=False, settled=False))
 motion = [
     ('comfort_body_lock', 'bool', 0, 0, 1, 'Body Lock',
-     "Keep your character in place when you step in real life. Stick movement, turning, crouching and up to 25 cm of lean still work. Turn off and return to center to resume your saved Roomscale setting."),
+     "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
+    ('comfort_body_lock_lean_cm', 'int', 25, 0, 25, 'Body Lock lean limit (cm)',
+     "How far you can lean horizontally with Body Lock on. Set to 0 to cancel horizontal lean. Turning and vertical movement still work. Adjust while centered."),
     ('comfort_walk_follow_ms', 'int', 80, 0, 250, 'Walking catch-up (ms)',
      "Time constant for the body to catch up after a turn while walking or crouching. Zero is instant."),
     ('comfort_sprint_follow_ms', 'int', 60, 0, 250, 'Sprint catch-up (ms)',
@@ -78,6 +80,8 @@ for setting, kind, default, lo, hi, label, help_text in motion:
                      default=str(default), tab='comfort', section='main', lo=lo, hi=hi,
                      items=['Off', 'On'] if kind == 'bool' else [],
                      restart=False, locked=False, settled=False))
+    if setting == 'comfort_body_lock_lean_cm':
+        rows[-1]['show_if'] = {'comfort_body_lock': 1}
 removed = {'comfort_turn_mode', 'comfort_snap_angle', 'comfort_snap_repeat_ms',
            'comfort_body_follows_head', 'vr_turn', 'vr_decouple_move', 'vr_decouple_max_deg'}
 for r in doc['settings']:
@@ -93,7 +97,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build03.exe', out)
+shutil.copy2('Build04.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -105,10 +109,11 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='03', upstream=pins,
+manifest = dict(build='04', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
+                build03='7a29fc541e731f30dab59644d4edb0532b24e36673ebb0d5a63f7cbce6948595',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

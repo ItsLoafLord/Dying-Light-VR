@@ -1680,7 +1680,10 @@ const Setting kSettings[] = {
     S_BOOL_LOCKED("comfort_body_follows_head", ComfortBodyFollowsHead, "Body follows head", "VR Comfort",
            "Physical turning is always active."),
     S_BOOL("comfort_body_lock", dlvr::ComfortBodyLock, "Body Lock", "VR Comfort",
-           "Keep your character in place when you step in real life. Stick movement, turning, crouching and up to 25 cm of lean still work. Turn off and return to center to resume your saved Roomscale setting."),
+           "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
+    S_INT("comfort_body_lock_lean_cm", dlvr::ComfortBodyLockLeanCm, 0, dlvr::roomscale::kBodyLockMaxCm,
+          "Body Lock lean limit (cm)", "VR Comfort",
+          "How far you can lean horizontally with Body Lock on. Set to 0 to cancel horizontal lean. Turning and vertical movement still work. Adjust while centered."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
           "Standing deadzone (degrees)", "VR Comfort", "Free look while standing. The body follows the part of a turn beyond this angle."),
     S_INT("comfort_deadzone_walk_deg", ComfortFollowAngles.walk, 0, 40,
@@ -8207,7 +8210,7 @@ static void ApplyBleed(Session* s)
 // the last frame (roomscale.cpp's pre-step detour, never stick walking) turned into the app frame by the inverse of HandWorld's
 // verified map (looting.cpp:208-229; run 4a), roomscale_logic.h Update -> appSpace shifted by its shift (position only, base yaw
 // kept), and its command handed to the detour as a world velocity (Ry(yaw) * cmd / kCatchS, capped). Stand-down (Jay's ruling 5 +
-// the bleed's menus + a zombie grab): no command, the offset is a lean clamped to roomscale_lean_max_m, the rest absorbed. Not at all
+// the bleed's menus + a zombie grab): no command, lean clamped to the active limit, the rest absorbed. Not at all
 // while a centre or an absorb is pending (they recreate appSpace themselves). Off: one bool test (and one command reset).
 // COST per frame while on: one xrLocateSpace + NeckPivotCompute, one SRW-locked take, a few dozen flops, and while the view moves one
 // create + destroy (ShiftAppSpaceTo; cheap on VDXR - FINDINGS S1).
@@ -8236,13 +8239,14 @@ static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
         if (w.cmdLive) { ::dlvr::RoomscaleSetCommand(0.0f, 0.0f, mode); w.cmdLive = false; }
         return;
     }
+    const float leanLimitM = mode.LeanLimitM(::dlvr::RoomscaleLeanMaxM);
     if (!w.said) {
         w.said = true;
         w.startNs = now;
         // [PROBE: ROOMSCALE] gate=roomscale_enable  site=HEADSET  log-only=no
         LOG("[ROOMSCALE] RENDER ARMED (logged unconditionally) - lean max %.2f m, catch %.2f s, speed cap %.1f m/s | moves the "
             "character on foot only (controller groups 0-6, 25); stands down in ladders / ziplines / vehicles / cutscenes / dialogue / "
-            "grabs / menus", static_cast<double>(::dlvr::RoomscaleLeanMaxM), static_cast<double>(kCatchS),
+            "grabs / menus", static_cast<double>(leanLimitM), static_cast<double>(kCatchS),
             static_cast<double>(kMaxMps));
     }
     ++w.frames;
@@ -8253,9 +8257,9 @@ static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
         ++w.offCentre;
     } else if (s->absorb.has) {
         ++w.offAbsorb;
-    } else if (mode.enabled && !::dlvr::RoomscaleLive()) {
+    } else if (mode.enabled && !mode.locked && !::dlvr::RoomscaleLive()) {
         ++w.offLive;
-    } else if (mode.enabled && !::dlvr::CamHookGetOpenXrToGameYaw(rel)) {
+    } else if (mode.enabled && !mode.locked && !::dlvr::CamHookGetOpenXrToGameYaw(rel)) {
         ++w.offYaw;
     } else if (!(s->viewSpace != XR_NULL_HANDLE && xrLocateSpace_ &&
                  XR_SUCCEEDED(xrLocateSpace_(s->viewSpace, s->appSpace, s->frameState.predictedDisplayTime, &loc)) &&
@@ -8263,11 +8267,16 @@ static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
                  (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0)) {
         ++w.offHead;
     } else {
+        // A locked lean is in app space. The game yaw is only needed for
+        // outstanding displacement from a previous physical walking step.
+        const bool canMap = mode.enabled &&
+                            (!mode.locked || (::dlvr::RoomscaleLive() && ::dlvr::CamHookGetOpenXrToGameYaw(rel)));
+        if (!canMap) { rel = 0.0f; }
         const float c = std::cos(rel);
         float sn = std::sin(rel);
         if (::dlvr::AimMirrorYaw) { sn = -sn; }   // the same switch HandWorld honours
         float wx = 0.0f, wz = 0.0f;
-        if (mode.enabled) { ::dlvr::RoomscaleTakeMoved(&wx, &wz); }
+        if (canMap) { ::dlvr::RoomscaleTakeMoved(&wx, &wz); }
         // app = inverse of world = (c x + s z, -s x + c z)
         const float mx = c * wx - sn * wz, mz = sn * wx + c * wz;
         XrVector3f rep = loc.pose.position;
@@ -8280,11 +8289,11 @@ static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
         const bool grabbed = ::dlvr::BreakoutPlayerGrabbed();
         const bool standDown = menu || grabbed || !::dlvr::RoomscaleOnFoot(group);
         if (menu) { ++w.offMenu; } else if (grabbed) { ++w.offGrab; } else if (standDown) { ++w.offGroup; }
-        // Keep tracked lean and the existing bound. Only physical translation
-        // into the walk body is gated. Stick input is supplied independently.
+        // Use the active neck limit only on x/z. Keep stick, tracked
+        // rotation and height independent from the lean correction.
         const bool walk = mode.AllowStep(!standDown, rep.x - mx, rep.z - mz);
         const ::dlvr::roomscale::Out o =
-            ::dlvr::roomscale::Update(::dlvr::roomscale::In{ rep.x, rep.z, mx, mz, !walk, ::dlvr::RoomscaleLeanMaxM });
+            ::dlvr::roomscale::Update(::dlvr::roomscale::In{ rep.x, rep.z, mx, mz, !walk, leanLimitM });
         w.moved += std::sqrt(mx * mx + mz * mz);
         w.absorbed += o.absorbedM;
         if (o.leanM > w.leanMax) { w.leanMax = o.leanM; }

@@ -184,16 +184,16 @@ static void body_lock_holds_lean_and_never_drives()
         StepMode m;
         CHECK(m.Drive() && !m.Bleed());
         StepMode inFlight = m;
-        CHECK(m.Set(true, true));
+        CHECK(m.Set(true, true, kBodyLockMaxCm));
         CHECK(!m.Accept(inFlight));
-        CHECK(!m.Set(true, true));
+        CHECK(!m.Set(true, true, kBodyLockMaxCm));
         CHECK(!m.Drive() && !m.Bleed());
         float origin = 0;
         for (int i = 0; i <= rate; ++i) {
             auto frame = m;
             float offset = static_cast<float>(i) / rate - origin;
             bool allow = frame.AllowStep(true, offset, 0);
-            auto o = Update(In{offset, 0, 0, 0, !allow, 0.25f});
+            auto o = Update(In{offset, 0, 0, 0, !allow, frame.LeanLimitM(0.25f)});
             origin += o.shiftX;
             CHECK(!allow && !m.Accept(frame));
             CHECK(o.cmdX == 0 && o.cmdZ == 0 && o.leanM <= 0.25001f);
@@ -204,9 +204,9 @@ static void body_lock_holds_lean_and_never_drives()
         auto finalShare = Update(In{0.14f, -0.08f, 0.03f, -0.01f, !m.Drive(), 0.25f});
         CHECK(Near(finalShare.shiftX, 0.03f) && Near(finalShare.shiftZ, -0.01f));
         CHECK(!finalShare.cmdX && !finalShare.cmdZ);
-        CHECK(m.Set(false, true));
+        CHECK(m.Set(false, true, kBodyLockMaxCm));
         CHECK(!m.Drive() && !m.Bleed());
-        CHECK(m.Set(false, false));
+        CHECK(m.Set(false, false, kBodyLockMaxCm));
         CHECK(!m.Drive() && m.Bleed());
     }
 }
@@ -215,8 +215,8 @@ static void body_lock_release_waits_for_a_neutral_head()
 {
     StepMode m;
     const StepMode old = m;
-    m.Set(true, true);
-    m.Set(true, false);
+    m.Set(true, true, kBodyLockMaxCm);
+    m.Set(true, false, kBodyLockMaxCm);
     CHECK(!m.Accept(old) && !m.Drive());
     StepMode frame = m;
     CHECK(!frame.AllowStep(true, 0.25f, 0));
@@ -232,12 +232,59 @@ static void body_lock_release_waits_for_a_neutral_head()
     auto next = Update(In{0, -0.18f, 0, 0, !m.AllowStep(true, 0, -0.18f), 0.25f});
     DeadZoneCommand(next.cmdX, next.cmdZ, kCmdDeadZoneM);
     CHECK(Near(next.cmdZ, -0.13f));
-    m.Set(true, true);
+    m.Set(true, true, kBodyLockMaxCm);
     CHECK(!m.Accept(frame) && !m.Drive());
+}
+
+static void body_lock_adjustable_lean()
+{
+    StepMode mode;
+    CHECK(mode.lockLeanCm == 25);
+    // A saved zero must never change normal roomscale's limit or drop a command.
+    auto previous = mode;
+    CHECK(!mode.Set(true, false, 0));
+    CHECK(mode.Accept(previous) && Near(mode.LeanLimitM(0.23f), 0.23f));
+    CHECK(mode.Set(true, true, 0));
+    CHECK(!mode.Accept(previous));
+    for (int enabled = 0; enabled <= 1; ++enabled) {
+        // Every stop on the slider, including a diagonal with a previous step outstanding.
+        for (int limit = 0; limit <= 25; ++limit) {
+            mode.Set(enabled != 0, true, limit);
+            const float metres = mode.LeanLimitM(0.25f);
+            CHECK(Near(metres, limit * 0.01f));
+            const bool allow = mode.AllowStep(true, 0.24f, -0.32f);
+            const auto o = Update(In{0.26f, -0.33f, 0.02f, -0.01f, !allow, metres});
+            CHECK(!allow && !mode.Bleed() && o.cmdX == 0 && o.cmdZ == 0);
+            CHECK(Near(o.leanM, metres));
+            CHECK(Near(0.26f - o.shiftX, 0.6f * metres));
+            CHECK(Near(-0.33f - o.shiftZ, -0.8f * metres));
+        }
+    }
+    // Live reduction absorbs the current lean. Increasing the limit cannot replay it.
+    mode.Set(true, true, 10);
+    previous = mode;
+    const auto a = Update(In{0.08f, 0, 0, 0, true, mode.LeanLimitM(0.25f)});
+    CHECK(Near(a.leanM, 0.08f) && a.shiftX == 0);
+    CHECK(mode.Set(true, true, 0));
+    CHECK(mode.revision != previous.revision && !mode.Accept(previous));
+    const auto b = Update(In{0.08f, 0, 0, 0, true, mode.LeanLimitM(0.25f)});
+    CHECK(Near(b.shiftX, 0.08f) && b.leanM == 0 && b.cmdX == 0);
+    mode.Set(true, true, 25);
+    const auto c = Update(In{0.08f - b.shiftX, 0, 0, 0, true, mode.LeanLimitM(0.25f)});
+    CHECK(Near(c.shiftX, 0) && Near(c.leanM, 0) && !mode.Drive());
+    mode.Set(true, true, -1);
+    CHECK(mode.LeanLimitM(0.25f) == 0);
+    mode.Set(true, true, 200);
+    CHECK(Near(mode.LeanLimitM(0.25f), 0.25f));
+    mode.Set(true, false, 0);
+    CHECK(Near(mode.LeanLimitM(0.25f), 0.25f));
+    CHECK(!mode.AllowStep(true, 0.08f, 0) && mode.AllowStep(true, 0, 0));
+    CHECK(mode.AllowStep(true, 0.08f, 0));
 }
 
 int main()
 {
+    body_lock_adjustable_lean();
     body_lock_holds_lean_and_never_drives();
     body_lock_release_waits_for_a_neutral_head();
     share_along_equals_prestep();

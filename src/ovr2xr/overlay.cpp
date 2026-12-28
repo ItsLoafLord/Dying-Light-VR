@@ -2541,6 +2541,7 @@ void DrawComfortTab()
     ImGui::TextWrapped("Body follows head. Turn physically. Smaller deadzones make your body follow sooner.");
     const int drawn = DrawLiveThenSettled(nodeId, true, [&](const Setting& st) {
         if (dlvr::ComfortBodyLock && strcmp(st.key, "roomscale_enable") == 0) { return false; }
+        if (!dlvr::ComfortBodyLock && strcmp(st.key, "comfort_body_lock_lean_cm") == 0) { return false; }
         return TabForSetting(st) == Tab::Comfort && !isSteady(st) && !isRig(st);
     });
     if (drawn == 0) {

@@ -12,6 +12,7 @@ namespace dlvr {
 extern bool  DiagRoomscaleProbe;   // diag_roomscale_probe - Task 7a's log-only probe. DEFAULT OFF.
 extern bool  RoomscaleEnable;      // roomscale_enable - real steps move the character. DEFAULT ON (was OFF, Tier C).
 extern bool  ComfortBodyLock;      // comfort_body_lock takes priority over the saved Roomscale choice
+extern int   ComfortBodyLockLeanCm; // horizontal neck travel allowed while Body Lock is active
 namespace roomscale { struct StepMode; }
 void RoomscaleSyncMode();          // config load and live changes
 roomscale::StepMode RoomscaleFrameMode();

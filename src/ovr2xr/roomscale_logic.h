@@ -38,7 +38,7 @@ struct In {
     float ox, oz;           // the head's offset from the appSpace origin
     float movedX, movedZ;   // what the body actually moved since the last command, already in the app frame
     bool  standDown;        // a state where the body must not be moved (S5): no command, the offset is a clamped lean
-    float leanMaxM;         // roomscale_lean_max_m
+    float leanMaxM;         // active horizontal limit in metres, including zero
 };
 
 struct Out {
@@ -81,6 +81,8 @@ inline Out Update(const In& in)
 // real 0.30 m step still walked 0.25 m. Fixed, not a setting.
 const float kCmdDeadZoneM = 0.05f;
 
+constexpr int kBodyLockMaxCm = 25;
+
 // A setting change invalidates queued velocities and in-flight render samples.
 // Keep the user's previous Roomscale choice while Body Lock owns translation.
 // On release, a held lean is not a request to walk. Wait for a fresh, neutral
@@ -89,11 +91,21 @@ struct StepMode {
     bool enabled = true;
     bool locked = false;
     bool waitForCentre = false;
+    int lockLeanCm = kBodyLockMaxCm;
     unsigned revision = 0;
 
-    bool Set(bool roomscale, bool bodyLock)
+    float LeanLimitM(float roomscaleLimitM) const
     {
-        if (enabled == roomscale && locked == bodyLock) { return false; }
+        return locked ? static_cast<float>(lockLeanCm) / 100.0f : roomscaleLimitM;
+    }
+
+    bool Set(bool roomscale, bool bodyLock, int limitCm)
+    {
+        const int cm = limitCm < 0 ? 0 : limitCm > kBodyLockMaxCm ? kBodyLockMaxCm : limitCm;
+        // Changing a dormant preference must not drop a live walking command.
+        const bool activeChange = bodyLock && lockLeanCm != cm;
+        lockLeanCm = cm;
+        if (enabled == roomscale && locked == bodyLock && !activeChange) { return false; }
         enabled = roomscale;
         locked = bodyLock;
         if (locked) { waitForCentre = true; }

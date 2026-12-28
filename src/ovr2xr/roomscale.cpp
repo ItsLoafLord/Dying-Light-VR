@@ -69,6 +69,7 @@ bool DiagRoomscaleProbe = false;
 //      Tier A (Jay verified: run 4 "View stayed on my body, stick walking felt normal"; ticked "Roomscale" at session end).
 bool  RoomscaleEnable = true;
 bool  ComfortBodyLock = false;
+int   ComfortBodyLockLeanCm = roomscale::kBodyLockMaxCm;
 // [DEP: roomscale_lean_max_m] required-for=how far the view may lean past a body that cannot follow (a wall, a stand-down state)
 //      before the rest is absorbed into the origin (RoomscaleLeanMaxM; Jay: "That's correct" to the wall rule). tree=INERT at
 //      roomscale_enable=0. Tier D.
@@ -715,13 +716,15 @@ void RoomscaleNoteReported(const float pos[3])
 void RoomscaleSyncMode()
 {
     AcquireSRWLockExclusive(&g_lock);
-    const bool changed = g_stepMode.Set(RoomscaleEnable, ComfortBodyLock);
+    const bool changed = g_stepMode.Set(RoomscaleEnable, ComfortBodyLock, ComfortBodyLockLeanCm);
+    const int leanCm = g_stepMode.lockLeanCm;
     if (changed) { g_cmd[0] = g_cmd[1] = 0.0f; }
     // Do not erase measured displacement. The last step still needs its
     // matching camera correction, even when the next command is suppressed.
     ReleaseSRWLockExclusive(&g_lock);
     if (changed) {
-        LOG("[ROOMSCALE] Body Lock %d, saved Roomscale %d", ComfortBodyLock ? 1 : 0, RoomscaleEnable ? 1 : 0);
+        LOG("[ROOMSCALE] Body Lock %d, lock lean limit %d cm, saved Roomscale %d",
+            ComfortBodyLock ? 1 : 0, leanCm, RoomscaleEnable ? 1 : 0);
     }
 }
 
