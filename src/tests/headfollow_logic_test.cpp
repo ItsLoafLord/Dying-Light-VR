@@ -1133,6 +1133,9 @@ static void physical_heading()
         CHECK(std::fabs(s.yaw - (10.0f + 20.0f * std::exp(-1.0f))) < 0.001f);
         NeckHoldStep(s, 1, 10, false, dt, 25);
         CHECK(!s.aligning);
+        // A fresh stride aligns with a glance from rest even inside the walking angle.
+        const auto firstStride = NeckHoldStep(s, 1, 10, true, dt, 10);
+        CHECK(firstStride.recentring && std::fabs(firstStride.gapXrDeg) < 7.36f);
         NeckHoldStep(s, 1, 11, true, dt, 0);
         CHECK(Near(s.yaw, 11));
         NeckHoldStep(s, 2, 177, true, dt, 6);

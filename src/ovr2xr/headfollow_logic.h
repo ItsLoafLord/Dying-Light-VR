@@ -432,6 +432,7 @@ struct NeckHoldState {
     bool               have = false;
     unsigned long long obj  = 0;
     bool               aligning = false;
+    bool               wasMoving = false;
 };
 
 struct NeckOut {
@@ -463,7 +464,11 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
             o.clamped = true;
         }
     } else {
-        if (std::fabs(gap) > rangeDeg) { s.aligning = true; }
+        // Starting a run while looking off-axis should establish a fresh forward
+        // direction. Only subsequent glances get the moving deadzone.
+        if (std::fabs(gap) > rangeDeg || (!s.wasMoving && std::fabs(gap) > kNeckSettleDeg)) {
+            s.aligning = true;
+        }
         if (s.aligning) {
             const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
             gap *= std::exp(-d / kNeckRecentreTauS);
@@ -479,6 +484,7 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
             o.recentring = true;
         }
     }
+    s.wasMoving = moving;
     o.gapXrDeg = gap;
     return o;
 }
