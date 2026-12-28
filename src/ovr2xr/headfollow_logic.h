@@ -411,7 +411,7 @@ inline TorsoOut TorsoGapStep(TorsoState& s, unsigned long long obj, const TorsoI
 // crossing the selected angle starts a turn that completes even after the gap
 // falls back inside the threshold. Otherwise a steady run would crab sideways
 // forever after a corner. Hold small glances when the body has settled.
-constexpr float kNeckRecentreTauS = 0.10f;
+constexpr float kNeckRecentreTauS = 0.080f;
 constexpr float kNeckSettleDeg = 0.25f;
 
 struct FollowAngles {
@@ -432,7 +432,6 @@ struct NeckHoldState {
     bool               have = false;
     unsigned long long obj  = 0;
     bool               aligning = false;
-    bool               wasMoving = false;
 };
 
 struct NeckOut {
@@ -443,7 +442,7 @@ struct NeckOut {
 };
 
 inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float headYawXrDeg,
-                            bool moving, float dt, float rangeDeg)
+                            bool moving, float dt, float rangeDeg, float tauS = kNeckRecentreTauS)
 {
     NeckOut o;
     const float h = std::isfinite(headYawXrDeg) ? headYawXrDeg : s.lastH;
@@ -464,14 +463,13 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
             o.clamped = true;
         }
     } else {
-        // Starting a run while looking off-axis should establish a fresh forward
-        // direction. Only subsequent glances get the moving deadzone.
-        if (std::fabs(gap) > rangeDeg || (!s.wasMoving && std::fabs(gap) > kNeckSettleDeg)) {
+        // Crossing the threshold is the only trigger, even on the first stride.
+        if (std::fabs(gap) > rangeDeg) {
             s.aligning = true;
         }
         if (s.aligning) {
             const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
-            gap *= std::exp(-d / kNeckRecentreTauS);
+            gap *= tauS > 0.0f && std::isfinite(tauS) ? std::exp(-d / tauS) : 0.0f;
             if (std::fabs(gap) > kTorsoMaxGapDeg) {
                 gap = std::copysign(kTorsoMaxGapDeg, gap);
                 o.clamped = true;
@@ -484,7 +482,6 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
             o.recentring = true;
         }
     }
-    s.wasMoving = moving;
     o.gapXrDeg = gap;
     return o;
 }

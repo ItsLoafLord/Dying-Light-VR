@@ -1032,5 +1032,6 @@ void ClimbTurnTake(long& appliedMdeg, long& droppedMdeg);
 long ClimbTurnPendingMdeg();
 // comfort_body_follows_head's status by name, once per change - ovr2xr.cpp calls it every pad poll (pad thread).
 void HeadFollowStatusTick();
+bool ComfortOnFoot();   // pad thread, fresh local walking controller sample
 
 }  // namespace dlvr

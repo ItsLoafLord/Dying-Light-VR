@@ -1,34 +1,52 @@
-# Dying Light VR 1.2.7 · Physical turning
+# Dying Light VR 1.2.7 · Build 02
 
-This is an unofficial Windows x64 patch for an existing 1.2.7 installation. It replaces the VR layer and its launcher settings, leaves the stock launcher, bootstrap and game data in place, and preserves the other controller bindings. The DLL is unsigned.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The custom DLL is unsigned.
 
-## Install
+## Install or upgrade
 
-1. Install the original [1.2.7 release](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7), launch it in VR once, and close both the game and the launcher.
-2. Extract the entire artifact outside the game directory. Keep this folder for rollback.
-3. Run **Install.cmd** and paste the game folder containing DyingLightGame.exe. A backup goes in the game's dlvr/PhysicalTurning-127-backup folder.
-4. Select **Launch in VR**. The launcher can report a modified installation. Repair or Update replaces the custom layer. Use **Restore.cmd** before changing builds. It restores your pre-install settings and bindings, including any previous turning preferences. Save later edits separately if you want to keep them.
+Extract the entire ZIP to its own folder outside the game. Keep the folder for rollback.
 
-## Steering
-
-In the headset, hold both thumbstick clicks for two seconds and open **VR Comfort**. The four sliders are also in the launcher's VR Comfort tab. Each covers 0 to 40 degrees. At zero, the body tracks the headset directly.
-
-| State | Default |
+| Starting point | Steps |
 | --- | --- |
-| Standing | 25° |
-| Walking | 10° |
-| Sprinting | 6° |
-| Crouching | 12° |
+| Already on stock 1.2.7 or Build 01 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Run **Install.cmd** and paste the folder containing DyingLightGame.exe. |
+| First VR installation | Run **Setup-1.2.7.cmd**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then run **Install.cmd** as above. |
+| Friend playing on a monitor | Run **Setup-1.2.7.cmd**, choose **Install**, then **Launch Flat**. Skip Install.cmd. If already on 1.2.7, use Launch Flat directly. |
 
-While still, the body follows the amount you turn beyond the threshold. When moving, crossing it starts a turn that settles on your heading with a 0.10 s time constant. The view remains fully tracked. Crouch takes precedence. Stick yaw, snap, pipe view turning and stick orbit are disabled. Menus, wheel selection, lockpicking, kick, and steering the buggy retain their contextual inputs.
+After installation, open **Launcher/DyingLightVR_Launcher.exe** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 02. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-## First headset check
+Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-- In a clear tracked area, face down a corridor and hold forward. Glance a few degrees to either side. Check that your path stays straight.
-- Sprint and turn physically through a corner. Straighten up and check that your path settles. Raise the sprint angle if glances still steer you, or lower it if the turn starts late.
-- Try crouching, left-handed swap, pole grips, jump-offs, the selection wheel, lockpicking and both stick clicks. Verify a slider change survives a restart.
-- The build tests cannot establish headset comfort, game compatibility or co-op behavior. Test solo first.
+**Rollback** — close the game and launcher in VR mode and run **Restore.cmd**. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Save later edits separately first. The direct 01 upgrade preserves your current sliders and also saves a separate copy of the 01 files in dlvr/PhysicalTurning-01-<timestamp>.
 
-## Source
+## VR Comfort
 
-Based on bymodify-ux/Dying-Light-VR at efbfbc90d2548c637d7b66f3c718dab5216b0180. See build.json for the exact source revision and the branch's physical-turning workflow for the build steps. Keep the GPL and third-party notices with the patch.
+Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the headset or use the launcher's VR Comfort tab while the game is closed.
+
+| Control | Default | Range |
+| --- | --- | --- |
+| Standing deadzone | 25° | 0–40° |
+| Walking deadzone | 10° | 0–40° |
+| Sprinting deadzone | 6° | 0–40° |
+| Crouching deadzone | 12° | 0–40° |
+| Walking catch-up | 80 ms | 0–250 ms |
+| Sprint catch-up | 60 ms | 0–250 ms |
+| Straight ahead | 8° | 0–20° |
+| Camera stabilization | 100% | 0–100% |
+| Head bob retained | 0% | 0–100% |
+| Sway retained | 0% | 0–100% |
+| Allow forced camera turns | Off | On or off |
+| Smooth stairs | On | On or off |
+
+Your head controls the view. A glance inside the active angle keeps your path straight, including on the first stride. Cross the moving deadzone to start a turn that settles under your head. Catch-up is a time constant. After one time constant the body has covered about 63% of the turn. Zero gives immediate alignment. Crouching takes priority and uses walking catch-up. The straight-ahead cone affects near-forward movement on foot. Stick turning remains disabled.
+
+Stabilization reduces short spine oscillations during ordinary grounded travel and eases small stair impulses. Hands receive the same correction. Zero strength bypasses these filters and the new yaw hold. At full strength, enable **Allow forced camera turns** to compare native traversal turns. The hold covers recognized gameplay events such as a wall kick, zipline or stagger on the normal camera path. Vehicles, scripted cameras, dialogues, and cutscenes keep their own behavior. For cinematics, use the existing **Cutscenes on a screen** option.
+
+## First check
+
+1. In a clear play space, face down a corridor, glance 4° to one side and start moving forward. Sprint through a corner. If glances still pull your line, try 8° for the sprint deadzone. If your thumb causes drift, raise Straight ahead separately.
+2. Compare a flat run and a staircase at 100% and 0% stabilization. Check leaning, crouching, jumping and landing. Try a zipline and check heading, hands and aiming on exit.
+3. Verify your settings survive a restart. Then try a private session, including seeing one another turn and use menus.
+
+CI exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
+
+Based on bymodify-ux/Dying-Light-VR at efbfbc90d2548c637d7b66f3c718dab5216b0180. See build.json for the source revision and checksums. Keep the GPL and third-party notices with the patch.

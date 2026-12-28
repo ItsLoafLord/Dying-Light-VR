@@ -663,6 +663,20 @@ bool RoomscaleResolvePlayerWalk(uintptr_t& player, uintptr_t& full, uintptr_t& b
 int  RoomscaleGroup() { return static_cast<int>(g_group); }
 bool RoomscaleOnFoot(int group) { return (group >= 0 && group <= 6) || group == 25; }
 
+// A read-only sample of the local walk body. Avoid a stale probe, including
+// when the player has switched roomscale off in the menu.
+bool RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3])
+{
+    uintptr_t player = 0;
+    int group = -1;
+    unsigned char blocked = 0, locked = 0, disabled = 0;
+    unsigned short state = 0;
+    return RoomscaleResolvePlayerWalk(player, full, body, group) && player == owner && RoomscaleOnFoot(group) &&
+           RdB(full + 0x7E8, &blocked) && !blocked && RdB(full + 0x850, &locked) && !locked &&
+           RdB(full + 0x2B1, &disabled) && !disabled && RdW(full + 0x9C0, &state) && !(state & 2u) &&
+           CallWorldPos(reinterpret_cast<void*>(player + 0x18), world);
+}
+
 void RoomscaleTakeMoved(float* wx, float* wz)
 {
     AcquireSRWLockExclusive(&g_lock);

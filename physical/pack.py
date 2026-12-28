@@ -4,7 +4,28 @@ import hashlib
 import json
 import shutil
 import subprocess
-import sys
+import urllib.request
+
+# Only the stock executable and notices are bundled. First-time users fetch
+# the original game data directly from the pinned upstream release.
+pins = {
+    "DyingLightVR_Launcher.exe": "5a1c9e9389a81404d2facc5d3e772071817e6ae9848a2b3abd4c470ba0f74cf6",
+    "files.zip": "156142e398483729ccbe49e16ac9256deeb1cc67bd1a710e0a552a956305a5dd",
+    "LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "notes.txt": "f405fad32d097b84db37a2d74363d78563245bfa55b33554d8761c6f4735165e",
+    "release.txt": "500754bf89f30e25c3ecff1c74bd455a2acd4be7da54fdb4091cdf54f22423d2",
+    "resets.tsv": "d11ff0c2da216f2c11416b54abb499dd136223f239064cd3adaed52ef980eebe",
+    "retired.txt": "188c434cde8dac62a95c4daaf5c590a8a6fecdcab5cb5b7054bb7f8cf069a934",
+    "settings_schema.json": "dcab221606e3364bea832e73bf1abdfb0f83bcd2bffd3543ee8f7ceb970a72a1",
+    "THIRD_PARTY_NOTICES.txt": "4a9ba85c4e48eca9c4bfa5ff88672c086e026a11d40f569d5823b0166121fe93",
+    "vc_redist.x64.exe": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
+}
+def official(name, path):
+    with urllib.request.urlopen('https://github.com/bymodify-ux/Dying-Light-VR/releases/download/1.2.7/' + name, timeout=90) as stream:
+        data = stream.read()
+    if hashlib.sha256(data).hexdigest() != pins[name]:
+        raise ValueError('Release asset mismatch ' + name)
+    path.write_bytes(data)
 
 dll = Path('build/Release/LibOVRRT64_1.dll')
 stock = Path('settings_schema.json')
@@ -31,6 +52,30 @@ for key, default, label, help_text in angles:
                      help=help_text, group='VR Comfort', default=str(default),
                      tab='comfort', section='main', lo=0, hi=40, items=[],
                      restart=False, locked=False, settled=False))
+motion = [
+    ('comfort_walk_follow_ms', 'int', 80, 0, 250, 'Walking catch-up (ms)',
+     "Time constant for the body to catch up after a turn while walking or crouching. Zero is instant."),
+    ('comfort_sprint_follow_ms', 'int', 60, 0, 250, 'Sprint catch-up (ms)',
+     "Time constant after crossing the sprint angle. Lower values finish the turn sooner. Zero is instant."),
+    ('comfort_straight_deg', 'int', 8, 0, 20, 'Straight ahead (degrees)',
+     "Keep near-forward stick input straight on foot. Full diagonals, strafing and backing up stay available. Zero disables it."),
+    ('comfort_stabilize_pct', 'int', 100, 0, 100, 'Camera stabilization (%)',
+     "Reduces game animation and step jolts. Zero also bypasses the forced turn filter. Headset motion stays direct."),
+    ('comfort_bob_pct', 'int', 0, 0, 100, 'Head bob retained (%)',
+     "Amount of vertical running animation to keep at full stabilization. Zero gives the steadiest view."),
+    ('comfort_sway_pct', 'int', 0, 0, 100, 'Sway retained (%)',
+     "Amount of side and forward running animation to keep at full stabilization. Your own leaning stays direct."),
+    ('comfort_forced_rotation', 'bool', 0, 0, 1, 'Allow forced camera turns',
+     "Off holds your view through supported traversal and impact turns. On lets the game turn the view."),
+    ('comfort_stairs', 'bool', 1, 0, 1, 'Smooth stairs',
+     "Ease short steps up and down during grounded walking and running. Jumps and drops keep their normal motion."),
+]
+for setting, kind, default, lo, hi, label, help_text in motion:
+    assert setting.encode() in binary
+    rows.append(dict(key=setting, type=kind, label=label, group='VR Comfort', help=help_text,
+                     default=str(default), tab='comfort', section='main', lo=lo, hi=hi,
+                     items=['Off', 'On'] if kind == 'bool' else [],
+                     restart=False, locked=False, settled=False))
 removed = {'comfort_turn_mode', 'comfort_snap_angle', 'comfort_snap_repeat_ms',
            'comfort_body_follows_head', 'vr_turn', 'vr_decouple_move', 'vr_decouple_max_deg'}
 for r in doc['settings']:
@@ -43,13 +88,19 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-for item in [dll, 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'physical/Install.cmd',
+launcher = out / 'Launcher'
+launcher.mkdir(exist_ok=True)
+for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
+    official(name, launcher / name)
+for item in [dll, 'physical/Setup-1.2.7.cmd', 'physical/Setup-1.2.7.ps1', 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'physical/Install.cmd',
              'physical/Restore.cmd', 'physical/PhysicalTurning.ps1', 'physical/README.md']:
     shutil.copy2(item, out)
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(stock=original, layer=hashlib.sha256(binary).hexdigest(),
+manifest = dict(build='02', upstream=pins,
+                build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
+                stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)
 (out / 'build.json').write_text(json.dumps(manifest, indent=2), encoding='ascii')

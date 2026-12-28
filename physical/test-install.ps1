@@ -22,6 +22,26 @@ try {
     $schema = Get-Content "$testDir\dlvr\launcher_schema.json" -Raw | ConvertFrom-Json
     if (@($schema.settings | Where-Object key -like 'comfort_deadzone_*').Count -ne 4) { throw 'Sliders missing' }
     if ($schema.settings.key -contains 'comfort_turn_mode') { throw 'Old turn menu exposed' }
+    $keys = @('comfort_walk_follow_ms','comfort_sprint_follow_ms','comfort_straight_deg','comfort_stabilize_pct',
+              'comfort_bob_pct','comfort_sway_pct','comfort_forced_rotation','comfort_stairs')
+    foreach ($key in $keys) {
+        $row = @($schema.settings | Where-Object key -eq $key)
+        if ($row.Count -ne 1 -or $row[0].tab -ne 'comfort' -or $row[0].locked -or $row[0].restart) {
+            throw "Bad VR Comfort row $key"
+        }
+    }
+    # Turn the temporary profile into a simulated Build 01 with a custom angle.
+    Set-Content "$testDir\LibOVRRT64_1.dll" 'inert build 01'
+    $meta.build01 = (Get-FileHash "$testDir\LibOVRRT64_1.dll").Hash
+    $meta | ConvertTo-Json | Set-Content "$bundle\build.json" -Encoding ascii
+    $refused = $false
+    try { & "$bundle\PhysicalTurning.ps1" -GameDir $testDir } catch { $refused = $_.Exception.Message -like 'Backup does not match*' }
+    if (!$refused) { throw 'Expected a mismatch refusal' }
+    [IO.File]::WriteAllText("$testDir\dlvr\PhysicalTurning-127-backup\ready", $meta.build01)
+    Add-Content "$testDir\dlvr\ovr2xr.txt" 'comfort_deadzone_sprint_deg=4'
+    & "$bundle\PhysicalTurning.ps1" -GameDir $testDir
+    if ((Get-Content "$testDir\dlvr\ovr2xr.txt") -notcontains 'comfort_deadzone_sprint_deg=4') { throw 'Lost custom sprint angle' }
+    if ((Get-FileHash "$testDir\dlvr\PhysicalTurning-01-*\LibOVRRT64_1.dll").Hash -ne $meta.build01) { throw 'Missing 01 snapshot' }
     & "$bundle\PhysicalTurning.ps1" -GameDir $testDir -Restore
     foreach ($entry in $old) {
         if ((Get-FileHash -LiteralPath $entry.Path).Hash -ne $entry.Hash) { throw "Restore mismatch $($entry.Path)" }

@@ -19,6 +19,7 @@ extern float RoomscaleLeanMaxM;    // roomscale_lean_max_m - how far the view ma
 void RoomscaleProbeTick();
 // Fresh native ownership read for climbing; never installs a hook or writes game memory.
 bool RoomscaleResolvePlayerWalk(uintptr_t& player, uintptr_t& full, uintptr_t& body, int& group);
+bool RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3]);
 
 // Render thread (ovr2xr.cpp BeginFrameIfNeeded).
 bool RoomscaleLive();                          // the pre-step detour is installed and the player's walk body is known

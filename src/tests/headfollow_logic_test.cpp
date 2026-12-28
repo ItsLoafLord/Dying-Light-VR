@@ -1053,7 +1053,7 @@ static void neck_recentres_while_walking()
     for (int i = 0; i < 30; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // gap -30
     const float t3 = 3.0f * kNeckRecentreTauS;
     const int n = static_cast<int>(t3 / 0.011f) + 1;
-    for (int i = 0; i < n; ++i) { o = NeckHoldStep(s, 1, h, true, 0.011f, 40.0f); }
+    for (int i = 0; i < n; ++i) { o = NeckHoldStep(s, 1, h, true, 0.011f, 10.0f); }
     CHECK(o.recentring);
     CHECK(std::fabs(o.gapXrDeg) < 0.05f * 30.0f + 0.01f);
     CHECK(o.gapXrDeg < 0.0f);   // eased, never overshot
@@ -1130,12 +1130,21 @@ static void physical_heading()
         CHECK(!s.aligning && Near(s.yaw, 30));
         NeckHoldStep(s, 1, 30, true, 0.1f, 6);
         NeckHoldStep(s, 1, 10, true, 0.1f, 6);
-        CHECK(std::fabs(s.yaw - (10.0f + 20.0f * std::exp(-1.0f))) < 0.001f);
+        CHECK(std::fabs(s.yaw - (10.0f + 20.0f * std::exp(-0.1f / kNeckRecentreTauS))) < 0.001f);
         NeckHoldStep(s, 1, 10, false, dt, 25);
         CHECK(!s.aligning);
-        // A fresh stride aligns with a glance from rest even inside the walking angle.
+        // Starting while glancing keeps the heading, including when sprinting.
+        const float held = s.yaw;
         const auto firstStride = NeckHoldStep(s, 1, 10, true, dt, 10);
-        CHECK(firstStride.recentring && std::fabs(firstStride.gapXrDeg) < 7.36f);
+        CHECK(!firstStride.recentring && Near(s.yaw, held));
+        NeckHoldState start;
+        NeckHoldStep(start, 1, 0, false, dt, 25);
+        NeckHoldStep(start, 1, 5, false, dt, 25);
+        CHECK(!NeckHoldStep(start, 1, 5, true, dt, 6, 0.060f).recentring && Near(start.yaw, 0));
+        CHECK(NeckHoldStep(start, 1, 16, true, dt, 6, 0.060f).recentring);
+        CHECK(Near(start.yaw, 16 * (1 - std::exp(-dt / 0.060f))));
+        NeckHoldStep(start, 1, -25, true, dt, 6, 0);
+        CHECK(Near(start.yaw, -25));
         NeckHoldStep(s, 1, 11, true, dt, 0);
         CHECK(Near(s.yaw, 11));
         NeckHoldStep(s, 2, 177, true, dt, 6);

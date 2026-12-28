@@ -238,6 +238,14 @@ const char* KindName(breakout::Kind k)
 }  // namespace
 
 bool BreakoutPlayerGrabbed() { return g_grabbed; }
+bool BreakoutGrabNow(void* owner)
+{
+    uintptr_t gc = 0, ea = 0, eb = 0;
+    unsigned char active = 0;
+    return owner && ReadPtr(reinterpret_cast<uintptr_t>(owner) + kGcOff, &gc) && gc &&
+           ReadByte(gc + kGcActiveOff, &active) && active &&
+           ReadPtr(gc + kGcEnemyAOff, &ea) && ea && ReadPtr(gc + kGcEnemyBOff, &eb) && eb;
+}
 
 // The swing's hit gate: open for the first kMeleeOpenMs of a grab (an attack as the zombie grabs still counts), closed after (a
 // shove reads as a swing) until the player has won the grab (phase 6-8, Jay 2026-11-16). All three fields are written by

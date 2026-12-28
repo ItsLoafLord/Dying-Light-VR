@@ -53,6 +53,7 @@
 #include "controllers.h"
 #include "weaponoffset.h"   // WeaponOffsetOnHeld - the per-weapon grip offset's live model, from CheckHeldItems (trace 20261209_1048)
 #include "headfollow_logic.h"
+#include "comfort_motion.h"
 #include "headpose.h"
 #include "cinlook.h"         // CinLookArmed / CinLookReport - the cutscene look fix (INV-620 (a)); (c) refuses without it
 #include "cinyaw_logic.h"    // cinyaw::Update - the cutscene head turn's snap and hand-back (INV-620 (c))
@@ -21814,6 +21815,8 @@ void Install()
 
 }  // namespace playertail
 
+bool ComfortMoveActive(uintptr_t owner);
+
 // ===== DESIGN D - D2: THE HEAD YAW GOES INTO THE ENGINE's OWN CAMERA LOOK (SPEC-HEAD-YAW-DECOUPLE-D) =====
 //
 // The player's camera is built from the SMOOTHED look player+4460/+4464 (INV-263: CameraFPPDI slot 9 ->
@@ -22613,6 +22616,9 @@ float     g_htvAfter  = 0.0f;   // +4588 as SetFacing wrote it (the spring-resid
 uintptr_t g_htvObj    = 0;
 bool      g_htvValid  = false;
 ULONGLONG g_htvMs     = 0;
+unsigned  g_motionTick = 0;
+float     g_motionDt = 0;
+bool      g_moving = false, g_constrained = false;
 
 void PublishTorso(float gapXrDeg, bool folding)
 {
@@ -22672,9 +22678,12 @@ float FacingWithNeck(uintptr_t a1, float h, float folded, float dt)
     float sx = 0.0f, sy = 0.0f;
     const bool walking = GetControllerStick(kLeftHand, sx, sy) && (sx * sx + sy * sy) > 0.20f * 0.20f;
     const bool flip = HeadYawDecoupleFlipLatched();
-    const float range = headfollow::FollowRange(ComfortFollowAngles, walking,
-        walking && ReadNativeSprint(a1) == 1, BodyFollowCrouched());
-    const headfollow::NeckOut n = headfollow::NeckHoldStep(g_neck, a1, flip ? -h : h, walking, dt, range);
+    const bool crouch = BodyFollowCrouched();
+    const bool sprint = walking && !crouch && ReadNativeSprint(a1) == 1;
+    const float range = headfollow::FollowRange(ComfortFollowAngles, walking, sprint, crouch);
+    const float tau = 0.001f * (sprint ? physical::tuning.sprintMs : physical::tuning.walkMs);
+    g_moving = walking;
+    const headfollow::NeckOut n = headfollow::NeckHoldStep(g_neck, a1, flip ? -h : h, walking, dt, range, tau);
     const float gapField = headfollow::FacingGap(n.gapXrDeg, flip);
     float look = 0.0f, before = 0.0f, after = 0.0f;
     if (!ReadLook(a1, look) || !SetFacing(a1, look, gapField, before, after)) {
@@ -22835,6 +22844,9 @@ ClimbFold g_cf;
 
 void Before(uintptr_t a1, float h, float dt)
 {
+    ++g_motionTick;
+    g_motionDt = dt;
+    g_moving = false;
     // trace 20261128_1430 B2 (Jay: "Yes, build all three"): was `on = ComfortBodyFollowsHead && !ClimbActive()` - the fold FROZE through a
     // physical hold and the release folded the whole head turn in ONE update (RUN CL23: 132-145 deg, both arms flipped). Now, while a hold
     // is active, the fold moves toward the grab-time fold + the head turn, capped at kClimbFoldCapDeg and scaled by how far the head is
@@ -22906,6 +22918,7 @@ void Before(uintptr_t a1, float h, float dt)
     // trace 20261213_1720: a zipline ride holds the look round the body by another path - see ZipLookOnBody.
     const bool lookOnBodyZip = on && owned && foldOk && !lookOnBodyMove && ZipLookOnBody(a1);
     const bool lookOnBody = lookOnBodyMove || lookOnBodyZip;
+    g_constrained = lookOnBody || climbing || g_poleHold;
     if (on && owned && foldOk && !lookOnBody && !climbing) {   // trace 20261128_1430 B2: the neck-hold facing write stays off in a hold
         bodyTurn = FacingWithNeck(a1, h, g_s.folded, dt);
     } else {
@@ -23172,6 +23185,46 @@ void After(uintptr_t a1, uintptr_t vt)
 
 }  // namespace lookspring
 
+// Game thread only. Ignore other players' updates between two local samples.
+physical::YawHold g_comfortYaw;
+volatile LONG g_lookGuardReady = 0;
+volatile LONG64 g_walkStamp = 0;
+ULONGLONG g_yawStamp = 0;
+
+float ComfortYaw(uintptr_t obj, float h, float nativeView, float dt, bool reset)
+{
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_yawStamp > 120) { g_comfortYaw = {}; }
+    g_yawStamp = now;
+    bool eye = false, flag = false, vehicle = false, valid = false;
+    const int group = SafeRead32(obj + 3324, &valid);
+    const uintptr_t vt = cutscene::g_vt;
+    const bool regular = vt && vt - snap::g_gd == lookpitch::LookVt();
+    const bool rope = vt && vt - snap::g_gd == lookpitch::RopeVt();
+    const bool eligible = !reset && valid && (regular || rope) && !cutscene::g_s.active &&
+                          !uipin::GamePausedForMenu() && !SceneStandDownOn() &&
+                          ReadBranchState(obj, eye, flag, vehicle) && !eye && !flag && !vehicle;
+    const bool forced = eligible && (follow::g_constrained || rope || group == 7 || group == 16 || group == 30 ||
+                                    BreakoutGrabNow(reinterpret_cast<void*>(obj)));
+    const bool freeWalk = eligible && regular && !forced && RoomscaleOnFoot(group) && follow::g_htvValid &&
+                          follow::g_htvObj == obj && !follow::g_cf.catchingUp && ComfortMoveActive(obj);
+    InterlockedExchange64(&g_walkStamp, freeWalk ? static_cast<LONG64>(now) : 0);
+    float look = 0;
+    if (!eligible || !HeadYawLookEnableFix || !g_lookGuardReady || !follow::ReadLook(obj, look)) {
+        g_comfortYaw = {};
+        return 0;
+    }
+    const auto result = g_comfortYaw.update(obj, h, nativeView, look, dt, forced, freeWalk, physical::tuning);
+    if (result.handback != 0) {
+        float old[4]{}, next[4]{};
+        if (!snap::AddYaw(obj, result.handback, old, next)) {
+            g_comfortYaw = {};
+            return 0;
+        }
+    }
+    return result.offset;
+}
+
 void __fastcall Hook(void* self, float dt, char reset)
 {
     const uintptr_t a1 = reinterpret_cast<uintptr_t>(self);
@@ -23229,6 +23282,8 @@ void __fastcall Hook(void* self, float dt, char reset)
     if (!local) {
         ++g_notLocal;
         if (g_addedObj == a1) {   // was local, is not any more (e.g. ownership moved): leave nothing behind
+            g_comfortYaw = {};
+            InterlockedExchange64(&g_walkStamp, 0);
             g_added = 0.0f;
             g_addedObj = 0;
         }
@@ -23236,7 +23291,8 @@ void __fastcall Hook(void* self, float dt, char reset)
     }
     lookspring::After(a1, cutscene::g_vt);   // the buggy's look spring skipped (VehicleController only) - before D2 re-adds the head
     // D2: the camera-only part of the head yaw - all of h with comfort_body_follows_head off, h - folded with it on.
-    const float add = follow::g_addend;
+    const float hold = ComfortYaw(a1, h, *cam + follow::g_addend, dt, reset != 0);
+    const float add = follow::g_addend + hold;
     const float before = *cam;
     *cam = before + add;
     g_added = add;
@@ -23416,6 +23472,7 @@ void Install(HMODULE gd)
         committed = CommitDetours(prep, 1);
         if (!committed) { Sleep(2); }
     }
+    InterlockedExchange(&g_lookGuardReady, committed ? 1 : 0);
     // [PROBE: LOOKENABLE] gate=head_yaw_look_enable_fix  site=HEADSET  log-only=no
     LOG("boneblend: [LOOKENABLE] detour on LookController's enable (gamedll+0x%llX, slot 18) prepared=%s committed=%s "
         "after %d attempt(s) | head_yaw_look_enable_fix %d (live), head-yaw decouple %d%s",
@@ -23797,6 +23854,11 @@ void Install()
 }
 
 }  // namespace walklook
+
+bool ComfortMoveActive(uintptr_t owner)
+{
+    return walklook::g_live == 1 && walklook::MoveCtlActive(owner);
+}
 
 float HeadFollowFoldedForSolve(unsigned long long* objOut)
 {
@@ -25880,6 +25942,12 @@ void ClimbTurnTake(long& appliedMdeg, long& droppedMdeg)
     droppedMdeg = InterlockedExchange(&camyaw::climbturn::g_droppedMdeg, 0);
 }
 long ClimbTurnPendingMdeg() { return InterlockedCompareExchange(&camyaw::climbturn::g_pendingMdeg, 0, 0); }
+
+bool ComfortOnFoot()
+{
+    const LONG64 stamp = InterlockedCompareExchange64(&camyaw::g_walkStamp, 0, 0);
+    return headfollow::StickGapFresh(GetTickCount64(), static_cast<ULONGLONG>(stamp), stamp > 0);
+}
 
 // comfort_body_follows_head's status, by NAME, outside the rig: camyaw::follow only runs inside the detour, so a run
 // with the rig off or the detour refused would otherwise print no HEADFOLLOW line at all (spec §4: refuse by name).
@@ -34403,6 +34471,59 @@ void EpPhysCrouch(__int64 a1)
     PhysCrouchNoteGame(duck);
 }
 
+// Read the unpitched spine term used in HandTwistViewCorrection. The
+// game's lagged spine plus R minus S already excludes physical head motion.
+bool ComfortReadSpine(uintptr_t vis, float out[3])
+{
+    __try {
+        const float duck = *reinterpret_cast<const float*>(vis + kEpDuckOff);
+        if (!(duck >= 0 && duck <= 0.001f)) { return false; }
+        const float* lag = reinterpret_cast<const float*>(vis + 16724);
+        const float* r = reinterpret_cast<const float*>(vis + 17448);
+        const float* s = reinterpret_cast<const float*>(vis + 17484);
+        for (int i = 0; i < 3; ++i) { out[i] = lag[i] + r[i] - s[i]; }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void ComfortGround(__int64 a1, bool twistApplied, float d[3], float d1[3])
+{
+    static physical::GroundFilter state;
+    physical::Sample s{};
+    s.tick = camyaw::follow::g_motionTick;
+    s.dt = camyaw::follow::g_motionDt;
+    s.vis = static_cast<uintptr_t>(a1);
+    s.moving = camyaw::follow::g_moving;
+    if (physical::tuning.strength <= 0 || !ComfortOnFoot() || RigClimbStateBlocked() ||
+        !camyaw::follow::g_htvValid || !HtvOwner(a1, s.player) || s.player != camyaw::follow::g_htvObj ||
+        BodyFollowCrouched() || ClimbActive() || !ComfortReadSpine(s.vis, s.spine) ||
+        !RoomscaleGroundSample(s.player, s.walk, s.body, s.root)) {
+        state = {};
+        return;
+    }
+    const auto correction = state.update(s, physical::tuning);
+    // Use the same yaw as the spine lever, then the transpose of V2L for
+    // world space. The stair offset is already in world vertical metres.
+    float rotation[9]{}, local[3]{}, world[3]{};
+    headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
+    headfollow::Mat3MulVecHt(rotation, correction.local, local);
+    for (int i = 0; i < 3; ++i) {
+        float axis[3]{}, col[3]{};
+        axis[i] = 1;
+        if (!HtvV2L(s.player, axis, col) || (i == 1 && col[1] < headfollow::kWalkUprightCos)) {
+            state = {};
+            return;
+        }
+        world[i] = local[0]*col[0] + local[1]*col[1] + local[2]*col[2];
+        if (!(std::fabs(world[i]) < 0.08f)) { state = {}; return; }
+    }
+    world[1] += correction.stepY;
+    for (int i = 0; i < 3; ++i) {
+        d[i] += world[i];
+        d1[i] += world[i];
+    }
+}
+
 void EyePointApply(__int64 a1)
 {
     InterlockedIncrement64(&g_epCalls);
@@ -34604,7 +34725,7 @@ void EyePointApply(__int64 a1)
         }
     }
     d1[1] += upM;   // cam_eye_up_mm: straight up (world Y), camera AND hand anchor
-    const float d[3] = { d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2] };
+    float d[3] = { d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2] };
     float loc[3] = {};
     uintptr_t owner = 0;
     // [LOADBEARING: hand-twist view hold] with comfort_body_follows_head=1 the view does not swing with the hands only because of
@@ -34612,7 +34733,8 @@ void EyePointApply(__int64 a1)
     float htvL[3] = {}, htvW[3] = {};
     if (ComfortBodyFollowsHead) {
         HtvTick();
-        HtvCompute(a1, d1, htvL, htvW);
+        const bool twistApplied = HtvCompute(a1, d1, htvL, htvW);
+        ComfortGround(a1, twistApplied, d, d1);
         g_htvCWCur[0] = htvW[0]; g_htvCWCur[1] = htvW[1]; g_htvCWCur[2] = htvW[2];
         g_htvGCur = camyaw::follow::g_htvValid ? camyaw::follow::g_htvGapDeg : 0.0f;
     }

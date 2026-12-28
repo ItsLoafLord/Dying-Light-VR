@@ -83,6 +83,7 @@
 #include "bodytrack.h"          // the body-tracked elbow (rig_elbow_body_tracking), XR_FB_body_tracking
 #include "headpose.h"
 #include "headfollow_logic.h"   // ReportedHeadPosForFold - SPEC-HEAD-POSITION-FOLD-2026-10-19
+#include "comfort_motion.h"
 #include "recentre_logic.h"     // recentre absorb - D-253
 #include "centre_logic.h"       // centre on the head at session start / headset back on - D-284
 #include "roomscale_logic.h"    // the roomscale-off drift bleed (BleedStep, StickMoving) - plan 2026-10-27 Task 6
@@ -1686,6 +1687,22 @@ const Setting kSettings[] = {
           "Sprinting deadzone (degrees)", "VR Comfort", "A smaller angle follows deliberate turns sooner while sprinting."),
     S_INT("comfort_deadzone_crouch_deg", ComfortFollowAngles.crouch, 0, 40,
           "Crouching deadzone (degrees)", "VR Comfort", "Applies to physical and button crouching, including while moving."),
+    S_INT("comfort_walk_follow_ms", dlvr::physical::tuning.walkMs, 0, 250,
+          "Walking catch-up (ms)", "VR Comfort", "Time constant for the body to catch up after a turn while walking or crouching. Zero is instant."),
+    S_INT("comfort_sprint_follow_ms", dlvr::physical::tuning.sprintMs, 0, 250,
+          "Sprint catch-up (ms)", "VR Comfort", "Time constant after crossing the sprint angle. Lower values finish the turn sooner. Zero is instant."),
+    S_INT("comfort_straight_deg", dlvr::physical::tuning.straightDeg, 0, 20,
+          "Straight ahead (degrees)", "VR Comfort", "Keep near-forward stick input straight on foot. Full diagonals, strafing and backing up stay available. Zero disables it."),
+    S_INT("comfort_stabilize_pct", dlvr::physical::tuning.strength, 0, 100,
+          "Camera stabilization (%)", "VR Comfort", "Reduces game animation and step jolts. Zero also bypasses the forced turn filter. Headset motion stays direct."),
+    S_INT("comfort_bob_pct", dlvr::physical::tuning.bob, 0, 100,
+          "Head bob retained (%)", "VR Comfort", "Amount of vertical running animation to keep at full stabilization. Zero gives the steadiest view."),
+    S_INT("comfort_sway_pct", dlvr::physical::tuning.sway, 0, 100,
+          "Sway retained (%)", "VR Comfort", "Amount of side and forward running animation to keep at full stabilization. Your own leaning stays direct."),
+    S_BOOL("comfort_forced_rotation", dlvr::physical::tuning.allowRotation,
+          "Allow forced camera turns", "VR Comfort", "Off holds your view through supported traversal and impact turns. On lets the game turn the view."),
+    S_BOOL("comfort_stairs", dlvr::physical::tuning.stairs,
+          "Smooth stairs", "VR Comfort", "Ease short steps up and down during grounded walking and running. Jumps and drops keep their normal motion."),
     // plan 2026-11-10-buggy-wheel-and-key Task 2 (Jay 2026-11-10 (14): "A toggle in the VR Comfort tab"; shipped ON - his Tier C pick).
     S_BOOL("buggy_hand_steer", dlvr::BuggyHandSteer, "Hands on the buggy", "VR Comfort",
            "ON: in the buggy, grip the steering wheel with either hand to steer - the stick still steers whenever no hand is on "
@@ -13549,11 +13566,14 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     // skills, EXECUTE_TRIGGER2) on an empty hand. ClimbingEnable off: both masks are 0 (the intent machine never claims).
     const unsigned legacyGripMask = dlvr::ClimbLegacyGripMask() | verticalClimb.consumed;
     dlvr::ControllerGripInputScope physicalGripScope(legacyGripMask);
+    float wheelX = 0.0f, wheelY = 0.0f;
+    const bool wheelOwnsStick = !gameMenu && dlvr::HolsterWheelStick(wheelX, wheelY);
     if (g_vrMove) {
         float lx = 0.0f, ly = 0.0f;
         if (dlvr::GetControllerStick(dlvr::kLeftHand, lx, ly)) {
-            // Forward the original movement axes. The guarded walk call uses the body
-            // heading directly, leaving the game's forward sprint check intact.
+            if (!physicalBlocked && !menuInput && !wheelOwnsStick && !physicalGripMask && dlvr::ComfortOnFoot()) {
+                dlvr::physical::Straighten(lx, ly, dlvr::physical::tuning.straightDeg);
+            }
             // Y confirmed inverted 2026-09-02 (pushing the stick forward
             // moved the character backward) - OpenXR's +y-is-forward does
             // not match this buffer's own convention on this axis. Negated
@@ -13570,8 +13590,6 @@ extern "C" __declspec(dllexport) void dlvr_FilterScePad(void* pData)
     // confirmations from 2026-09-02/03 that printed on every move / press. diag_periodic_logs=1 brings them back.
     // vr_menu_button stays a plain LOG - it prints only on a state change, and a tap is a few polls long.
     dlvr::HeadFollowStatusTick();   // comfort_body_follows_head by name, once per status change (rig off included)
-    float wheelX = 0.0f, wheelY = 0.0f;
-    const bool wheelOwnsStick = !gameMenu && dlvr::HolsterWheelStick(wheelX, wheelY);   // last poll's wheel (no turn while choosing)
     // No artificial yaw. Filter both the real pad and XR input. Menu and lockpick
     // controllers need RX. Contextual selection wheels write their axes below.
     if (!wheelOwnsStick && (menuInput || lockpicking)) {
