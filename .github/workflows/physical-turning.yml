@@ -1,0 +1,73 @@
+name: Physical turning 1.2.7
+on:
+  push:
+    branches: ["loaf/1.2.7-physical-turning"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'ItsLoafLord/Dying-Light-VR'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test heading, movement, recentering and crouch
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          for %%T in (headfollow_logic rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
+            cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
+            %%T.exe || exit /b 1
+          )
+      - name: Check out the build-only Oculus 1.10 headers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: jherico/OculusSDK
+          ref: d828e816b331125aa541d9840fdb80016cdc6c22
+          path: sdk-ovr
+          sparse-checkout: LibOVR/Include
+          persist-credentials: false
+      - name: Stage headers and exact upstream launcher settings
+        run: |
+          Copy-Item -Recurse sdk-ovr/LibOVR/Include third_party/OVR/Include
+          Invoke-WebRequest -Uri 'https://github.com/bymodify-ux/Dying-Light-VR/releases/download/1.2.7/settings_schema.json' -OutFile settings_schema.json
+      - name: Get vcpkg
+        run: |
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg "$env:RUNNER_TEMP/vcpkg"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C "$env:RUNNER_TEMP/vcpkg" checkout --detach $baseline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          exit $LASTEXITCODE
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" `
+            "-DDLVR_BETA_BUILD=ON"
+          exit $LASTEXITCODE
+
+      - name: Build the VR layer only
+        run: |
+          $env:CL = "/MP3"
+          cmake --build build --config Release --target LibOVRRT64_1 --parallel 3
+          exit $LASTEXITCODE
+      - name: Verify and package
+        run: python physical/pack.py
+      - name: Test installation and rollback against a temporary profile
+        run: ./physical/test-install.ps1
+      - name: Upload Windows x64 build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: DyingLightVR-1.2.7-PhysicalTurning-Win64
+          path: physical-build/
+          if-no-files-found: error
