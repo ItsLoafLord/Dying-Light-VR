@@ -25,10 +25,14 @@ def run(*args, refused=False):
     print('Running', *args, flush=True)
     p = subprocess.run(args, timeout=160, capture_output=True)
     print((p.stdout + p.stderr).decode('utf-8', 'replace'), flush=True)
-    assert p.returncode == (1 if refused else 0), p.returncode
+    if p.returncode != (1 if refused else 0):
+        for log in work.rglob('launcher.log'):
+            print(log.read_text(encoding='utf-8-sig', errors='replace')[-1500:], flush=True)
+        raise AssertionError(p.returncode)
 
 
 def profile():
+    config.mkdir()
     assert not any(p.suffix.lower() in ('.cmd', '.ps1', '.bat') for p in bundle.rglob('*'))
     run(exe, '--check-ui')
     print('Compiled installer window opened and closed without scripts.')
@@ -102,6 +106,8 @@ def launcher():
             f'game={game};release={release};action={action}')
         check_data()
 
+    # The stock launcher treats even an empty dlvr folder as a pre-existing mod.
+    assert not config.exists()
     mode('install')
     run(exe, '--install', game)
     check_data()
@@ -124,7 +130,6 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     game = work / 'Fake Game'
     config = game / 'dlvr'
     (game / 'DW').mkdir(parents=True)
-    config.mkdir()
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
     bundle = shutil.copytree(Path('physical-build'), work / 'Build 02')
