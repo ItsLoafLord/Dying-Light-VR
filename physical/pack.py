@@ -88,18 +88,21 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
+shutil.copy2('Build02.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
     official(name, launcher / name)
-for item in [dll, 'physical/Setup-1.2.7.cmd', 'physical/Setup-1.2.7.ps1', 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'physical/Install.cmd',
-             'physical/Restore.cmd', 'physical/PhysicalTurning.ps1', 'physical/README.md']:
+for item in [dll, 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'physical/README.md']:
     shutil.copy2(item, out)
+if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
+    raise ValueError('Stale scripts in output folder. Clean physical-build and try again.')
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 manifest = dict(build='02', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
+                original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

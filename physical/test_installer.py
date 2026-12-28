@@ -1,0 +1,133 @@
+"""Windows checks of the exact shipped application, in disposable folders."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def digest(path, algo='sha256'):
+    return hashlib.new(algo, path.read_bytes()).hexdigest()
+
+
+def read(path):
+    return path.read_text(encoding='utf-8-sig')
+
+
+def write(path, data):
+    path.write_text(data, encoding='utf-8')
+
+
+def run(*args, refused=False):
+    print('Running', *args, flush=True)
+    p = subprocess.run(args, timeout=160, capture_output=True)
+    print((p.stdout + p.stderr).decode('utf-8', 'replace'), flush=True)
+    assert p.returncode == (1 if refused else 0), p.returncode
+
+
+def profile():
+    assert not any(p.suffix.lower() in ('.cmd', '.ps1', '.bat') for p in bundle.rglob('*'))
+    run(exe, '--check-ui')
+    print('Compiled installer window opened and closed without scripts.')
+    record = config / 'launcher_installed.txt'
+    cfg, binds = config / 'ovr2xr.txt', config / 'binds.txt'
+    backup = config / 'PhysicalTurning-127-backup'
+    ready = backup / 'ready'
+    write(dll, 'inert stock layer')
+    write(record, 'release=1.2.7\nmode=vr\n')
+    write(cfg, 'comfort_body_follows_head=0\nmirror=1\ncomfort_turn_mode=1\n')
+    write(binds, '_ACTION_ROTATE_LEFT a b\n_ACTION_ROTATE_RIGHT a b\n_ACTION_USE - -\n')
+    original = {path: digest(path) for path in (dll, cfg, binds, record)}
+    meta['stock'] = digest(dll, 'md5').upper()
+    write(manifest, json.dumps(meta))
+    run(exe, '--install', game)
+    assert 'comfort_body_follows_head=1' in read(cfg) and 'mirror=1' in read(cfg)
+    assert 'comfort_turn_mode' not in read(cfg)
+    assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
+    assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
+    settings = json.loads(read(schema))['settings']
+    assert len([row for row in settings if row['key'].startswith('comfort_deadzone_')]) == 4
+    assert not any(row['key'] == 'comfort_turn_mode' for row in settings)
+    for name in ('walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
+                 'bob_pct', 'sway_pct', 'forced_rotation', 'stairs'):
+        row, = [r for r in settings if r['key'] == 'comfort_' + name]
+        assert row['tab'] == 'comfort' and not row['locked'] and not row['restart']
+    # Simulate a Build 01 profile, including a mismatch, before a legitimate upgrade.
+    write(dll, 'inert build 01')
+    meta['build01'] = digest(dll)
+    write(manifest, json.dumps(meta))
+    run(exe, '--install', game, refused=True)
+    assert digest(dll) == meta['build01']
+    write(ready, meta['build01'].upper())
+    write(cfg, read(cfg) + 'comfort_deadzone_sprint_deg=4\n')
+    run(exe, '--install', game)
+    assert 'comfort_deadzone_sprint_deg=4' in read(cfg)
+    assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
+    assert digest(dll) == meta['layer']
+    # An already-installed release from the original Build 02 ZIP can restore directly.
+    write(dll, 'inert original Build 02')
+    meta['original02'] = digest(dll)
+    write(manifest, json.dumps(meta))
+    write(ready, meta['original02'])
+    run(exe, '--install', game)
+    assert digest(dll) == meta['original02']
+    run(exe, '--restore', game)
+    assert all(digest(path) == expected for path, expected in original.items())
+    assert not schema.exists() and not backup.exists()
+    print('Install, mismatch refusal, 01 upgrade, original 02 detection, controls and restore passed.')
+
+
+def launcher():
+    release = bundle / 'Launcher'
+    for name in ('DOCS', 'DESKTOP'):
+        folder = work / name
+        folder.mkdir()
+        os.environ['DLVR_LAUNCHER_TEST_' + name] = str(folder)
+    pak = game / 'DW/Data3.pak'
+    write(pak, 'inert fixture')
+    run(exe, '--prepare')
+    for name, checksum in meta['upstream'].items():
+        assert digest(release / name) == checksum
+    # Do not run the redistributable installer in the fixture.
+    (release / 'vc_redist.x64.exe').rename(work / 'vc_redist.x64.exe')
+
+    def check_data():
+        assert digest(pak, 'md5') == '082ae5090b13de122fafa2e5905dfad7'
+
+    def mode(action):
+        run(release / 'DyingLightVR_Launcher.exe', '--auto',
+            f'game={game};release={release};action={action}')
+        check_data()
+
+    mode('install')
+    run(exe, '--install', game)
+    check_data()
+    assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
+    flat = {p: digest(p) for p in (config / 'flat_coop').rglob('*') if p.is_file()}
+    assert flat
+    mode('flat')
+    run(exe, '--install', game, refused=True)
+    assert not dll.exists() and digest(config / 'flat_off' / dll.name) == meta['layer']
+    mode('vr')
+    assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
+    assert all(digest(path) == expected for path, expected in flat.items())
+    run(exe, '--restore', game)
+    assert digest(dll, 'md5') == meta['stock'].lower()
+    print('Official download, stock install, Build 02, flat co-op, return to VR and stock restore passed.')
+
+
+with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
+    work = Path(base)
+    game = work / 'Fake Game'
+    config = game / 'dlvr'
+    (game / 'DW').mkdir(parents=True)
+    config.mkdir()
+    write(game / 'DyingLightGame.exe', 'inert fixture')
+    dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 02')
+    exe, manifest = bundle / 'Build02.exe', bundle / 'build.json'
+    meta = json.loads(read(manifest))
+    {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

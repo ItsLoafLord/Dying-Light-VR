@@ -19,6 +19,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Compile Windows installer
+        shell: cmd
+        run: |
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build02.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build02.cs physical\Installer.cs
       - name: Test heading, movement, recentering and crouch
         shell: cmd
         run: |
@@ -63,14 +67,15 @@ jobs:
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
-      - name: Test installation and rollback against a temporary profile
-        run: ./physical/test-install.ps1
+      - name: Test the compiled window, installation, upgrades and rollback
+        timeout-minutes: 3
+        run: python physical/test_installer.py profile
       - name: Test the official launcher and co-op mode switch
         timeout-minutes: 6
-        run: ./physical/test-launcher.ps1
+        run: python physical/test_installer.py launcher
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build02-Win64
+          name: DyingLightVR-1.2.7-Build02-InstallerFix-Win64
           path: physical-build/
           if-no-files-found: error

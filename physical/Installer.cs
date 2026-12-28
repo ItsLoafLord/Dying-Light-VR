@@ -1,0 +1,243 @@
+// Shared by the installer window and the CI command line. No script host required.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+internal sealed class Installer
+{
+    private const string Release = "https://github.com/bymodify-ux/Dying-Light-VR/releases/download/1.2.7/";
+    private const string Launcher = "DyingLightVR_Launcher.exe";
+    private static readonly string[] Files = {
+        "LibOVRRT64_1.dll", @"dlvr\launcher_schema.json", @"dlvr\ovr2xr.txt", @"dlvr\binds.txt"
+    };
+    private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+    private static readonly string Bundle = AppDomain.CurrentDomain.BaseDirectory;
+    private static readonly string ReleaseDir = Path.Combine(Bundle, "Launcher");
+
+    public sealed class Manifest
+    {
+        public string layer { get; set; }
+        public string schema { get; set; }
+        public string stock { get; set; }
+        public string build01 { get; set; }
+        public string original02 { get; set; }
+        public Dictionary<string,string> upstream { get; set; }
+    }
+
+    private readonly Manifest meta;
+
+    internal Installer()
+    {
+        meta = new JavaScriptSerializer().Deserialize<Manifest>(
+            File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
+        if (meta == null || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+            !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
+            throw new InvalidDataException("Extract the complete Build 02 ZIP to a new folder.");
+    }
+
+    private static bool Equal(string a, string b)
+    {
+        return !String.IsNullOrEmpty(a) && String.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Digest(string file, bool stock = false)
+    {
+        // Stock 1.2.7 records an MD5 for the original DLL. All download checks use SHA-256.
+        using (HashAlgorithm hash = stock ? (HashAlgorithm)MD5.Create() : SHA256.Create())
+        using (var input = File.OpenRead(file))
+            return BitConverter.ToString(hash.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static void Verify(string file, string expected)
+    {
+        if (!File.Exists(file) || !Equal(Digest(file), expected))
+            throw new InvalidDataException("Verification failed for " + Path.GetFileName(file) +
+                ". Extract the ZIP into a clean folder and retry.");
+    }
+
+    internal void Prepare(Action<string> report)
+    {
+        Directory.CreateDirectory(ReleaseDir);
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        using (var client = new WebClient())
+        {
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build02/1.2.7";
+            // The stock launcher treats release.txt as the availability signal.
+            foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
+            {
+                var name = item.Key;
+                if (!Regex.IsMatch(name, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                    throw new InvalidDataException("Unexpected release file name.");
+                var file = Path.Combine(ReleaseDir, name);
+                if (File.Exists(file))
+                {
+                    report("Checking " + name);
+                    Verify(file, item.Value);
+                    continue;
+                }
+                var part = file + "." + Guid.NewGuid().ToString("N") + ".part";
+                try
+                {
+                    report("Downloading " + name + " from the official 1.2.7 release");
+                    client.DownloadFile(Release + name, part);
+                    Verify(part, item.Value);
+                    File.Move(part, file);
+                }
+                finally { if (File.Exists(part)) File.Delete(part); }
+            }
+        }
+        report("All official 1.2.7 files verified.");
+    }
+
+    internal void OpenLauncher()
+    {
+        var exe = Path.Combine(ReleaseDir, Launcher);
+        Verify(exe, meta.upstream[Launcher]);
+        Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = ReleaseDir, UseShellExecute = false });
+    }
+
+    private static string ReadOptional(string file)
+    {
+        return File.Exists(file) ? File.ReadAllText(file, Utf8) : "";
+    }
+
+    private static string CopyPath(string folder, string item)
+    {
+        return Path.Combine(folder, Path.GetFileName(item));
+    }
+
+    private static void CheckBackup(string backup, string current, string stock)
+    {
+        if (!Equal(ReadOptional(Path.Combine(backup, "ready")).Trim(), current) ||
+            !File.Exists(CopyPath(backup, Files[0])) || !Equal(Digest(CopyPath(backup, Files[0]), true), stock))
+            throw new InvalidDataException("Backup does not match this installation. No files changed.");
+        foreach (var item in Files)
+        {
+            var saved = CopyPath(backup, item);
+            if (File.Exists(saved) == File.Exists(saved + ".absent"))
+                throw new InvalidDataException("Incomplete original backup for " + item + ". No files changed.");
+        }
+    }
+
+    private static void Snapshot(string root, string folder, string digest)
+    {
+        // Publish only complete snapshots. An interrupted copy cannot become the restore source.
+        var temp = folder + ".partial-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(temp);
+        foreach (var item in Files)
+        {
+            var source = Path.Combine(root, item);
+            var saved = CopyPath(temp, item);
+            if (File.Exists(source)) File.Copy(source, saved);
+            else File.WriteAllText(saved + ".absent", "", Utf8);
+        }
+        File.WriteAllText(Path.Combine(temp, "ready"), digest, Utf8);
+        Directory.Move(temp, folder);
+    }
+
+    private static void Recover(string root, string folder)
+    {
+        foreach (var item in Files)
+        {
+            var saved = CopyPath(folder, item);
+            var target = Path.Combine(root, item);
+            if (File.Exists(saved)) File.Copy(saved, target, true);
+            else if (File.Exists(saved + ".absent")) File.Delete(target);
+            else throw new InvalidDataException("Incomplete backup for " + item + ".");
+        }
+    }
+
+    private static string Updated(string file, string pattern, string tail)
+    {
+        var retained = Regex.Replace(ReadOptional(file), pattern, "",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant).TrimEnd();
+        return (retained.Length == 0 ? "" : retained + "\r\n") + tail + "\r\n";
+    }
+
+    internal string Apply(string directory, bool restore)
+    {
+        var root = Path.GetFullPath(directory.Trim().Trim('"'));
+        if (!File.Exists(Path.Combine(root, "DyingLightGame.exe")))
+            throw new InvalidDataException("Select DyingLightGame.exe in the game folder.");
+        if (Process.GetProcessesByName("DyingLightGame").Length != 0 ||
+            Process.GetProcessesByName("DyingLightVR_Launcher").Length != 0)
+            throw new InvalidOperationException("Close Dying Light and the official VR launcher first.");
+        var dir = Path.Combine(root, "dlvr");
+        var backup = Path.Combine(dir, "PhysicalTurning-127-backup");
+        var ready = Path.Combine(backup, "ready");
+        var dll = Path.Combine(root, Files[0]);
+        var record = ReadOptional(Path.Combine(dir, "launcher_installed.txt"));
+        if (!Regex.IsMatch(record, @"(?m)^release=1\.2\.7\s*$") || Regex.IsMatch(record, @"(?m)^mode=flat(?:coop)?\s*$") ||
+            !File.Exists(dll) ||
+            File.Exists(Path.Combine(dir, "flat_off", Files[0])))
+            throw new InvalidDataException("Install the official 1.2.7 release first. If the last launch was flat, launch in VR once and close the game and launcher.");
+
+        var current = Digest(dll);
+        bool hasBackup = Directory.Exists(backup);
+        if (hasBackup) CheckBackup(backup, current, meta.stock);
+        bool is02 = Equal(current, meta.layer) || Equal(current, meta.original02);
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+        if (restore)
+        {
+            if (!hasBackup || !is02)
+                throw new InvalidDataException("A complete Build 02 installation and its original backup are required.");
+            var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
+            Snapshot(root, undo, current);
+            try
+            {
+                Recover(root, backup);
+                if (!Equal(Digest(dll, true), meta.stock)) throw new IOException("Could not verify the restored DLL.");
+                Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-restored-" + stamp));
+            }
+            catch
+            {
+                Recover(root, undo);
+                throw;
+            }
+            return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
+        }
+        if (hasBackup && is02)
+            return "Build 02 is already installed. Open the launcher and choose Launch in VR.";
+        if (hasBackup ? !Equal(current, meta.build01) : !Equal(Digest(dll, true), meta.stock))
+            throw new InvalidDataException("Expected official 1.2.7 or Build 01 with its original backup. No files changed.");
+
+        var newDll = Path.Combine(Bundle, Files[0]);
+        var schema = Path.Combine(Bundle, "launcher_schema.json");
+        Verify(newDll, meta.layer);
+        Verify(schema, meta.schema);
+        var cfg = Path.Combine(root, Files[2]);
+        var binds = Path.Combine(root, Files[3]);
+        var settings = Updated(cfg,
+            @"^[ \t]*(?:comfort_body_follows_head|comfort_turn_mode|comfort_snap_angle|comfort_snap_repeat_ms|vr_turn)[ \t]*=[^\r\n]*(?:\r?\n|$)",
+            "comfort_body_follows_head=1");
+        var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
+            "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
+        var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-01-" + stamp) : backup;
+        Snapshot(root, snapshot, current);
+        try
+        {
+            File.WriteAllText(cfg, settings, Utf8);
+            File.WriteAllText(binds, controls, Utf8);
+            File.Copy(schema, Path.Combine(root, Files[1]), true);
+            File.Copy(newDll, dll, true);
+            Verify(dll, meta.layer);
+            Verify(Path.Combine(root, Files[1]), meta.schema);
+            File.WriteAllText(ready, meta.layer, Utf8);
+        }
+        catch
+        {
+            Recover(root, snapshot);
+            if (hasBackup) File.WriteAllText(ready, current, Utf8);
+            else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
+            throw;
+        }
+        return "Build 02 installed. Open the launcher and choose Launch in VR. Skip Repair and Update.";
+    }
+}
