@@ -62,7 +62,10 @@ def profile():
     lean, = [r for r in settings if r['key'] == 'comfort_body_lock_lean_cm']
     assert lean['show_if'] == {'comfort_body_lock': 1}
     assert (lean['type'], lean['lo'], lean['hi'], lean['default'], lean['items']) == ('int', 0, 25, '25', [])
-    for name in ('body_lock', 'body_lock_lean_cm', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
+    anim, = [r for r in settings if r['key'] == 'comfort_animation_lock']
+    assert (anim['label'], anim['type'], anim['default']) == ('Camera animation lock', 'bool', '1')
+    assert 'show_if' not in anim
+    for name in ('animation_lock', 'body_lock', 'body_lock_lean_cm', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
                  'bob_pct', 'sway_pct', 'forced_rotation', 'stairs'):
         row, = [r for r in settings if r['key'] == 'comfort_' + name]
         assert row['tab'] == 'comfort' and not row['locked'] and not row['restart']
@@ -79,26 +82,27 @@ def profile():
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
     # Recognize every previous package, including the script-free installer refresh.
-    for previous in ('original02', 'installer02', 'build03'):
+    for previous in ('original02', 'installer02', 'build03', 'build04'):
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
         write(manifest, json.dumps(meta))
         write(ready, meta[previous].upper())
-        write(cfg, 'mirror=1\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\ncomfort_body_lock=1\n')
+        write(cfg, 'mirror=1\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_bob_pct=0\ncomfort_sway_pct=0\n')
         run(exe, '--install', game)
         assert digest(dll) == meta['layer'] and digest(schema) == meta['schema']
         assert 'comfort_deadzone_sprint_deg=4' in read(cfg) and 'roomscale_enable=0' in read(cfg)
-        assert 'comfort_body_lock=1' in read(cfg)
+        assert 'comfort_body_lock=1' in read(cfg) and 'comfort_body_lock_lean_cm=0' in read(cfg)
+        assert 'comfort_bob_pct=0' in read(cfg) and 'comfort_sway_pct=0' in read(cfg)
         assert meta[previous] in {digest(p) for p in config.glob(f'PhysicalTurning-{previous[-2:]}-*/LibOVRRT64_1.dll')}
         assert digest(backup / dll.name) == original[dll]
-    write(cfg, read(cfg) + 'comfort_body_lock_lean_cm=0\n')
+    write(cfg, read(cfg) + 'comfort_animation_lock=0\n')
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01, both 02 and 03 upgrades, lean limit, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01, both 02, 03 and 04 upgrades, camera lock, lean limit, idempotency and restore passed.')
 
 
 def launcher():
@@ -142,7 +146,7 @@ def launcher():
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 04, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 05, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -152,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 04')
-    exe, manifest = bundle / 'Build04.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 05')
+    exe, manifest = bundle / 'Build05.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

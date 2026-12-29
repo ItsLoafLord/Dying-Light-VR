@@ -134,6 +134,16 @@ struct StepMode {
     }
 };
 
+// ApplyRoomscale already removed the bulk movement. Reject implausible
+// residuals such as a tracking-space jump, and keep the eyes' yaw arc.
+inline void FinishZeroLean(float neckX, float neckZ, float& reportX, float& reportZ)
+{
+    if (neckX*neckX + neckZ*neckZ <= 0.05f * 0.05f) {
+        reportX -= neckX;
+        reportZ -= neckZ;
+    }
+}
+
 // cmd shortened by deadM along itself; 0 when |cmd| <= deadM or deadM < 0 is passed as 0.
 inline void DeadZoneCommand(float& cmdX, float& cmdZ, float deadM)
 {

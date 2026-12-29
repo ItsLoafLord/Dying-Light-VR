@@ -34094,7 +34094,7 @@ volatile LONG64 g_epCalls = 0, g_epApplied = 0, g_epOff = 0, g_epNotPlayer = 0, 
                 g_epNoYaw = 0, g_epFault = 0, g_epArcZero = 0, g_epAnchor[2] = {}, g_epAnchorStale[2] = {};
 volatile LONG   g_epSaidFirst = 0, g_epLastState = -1;
 float           g_epLastD1[3] = {}, g_epLastD2[3] = {}, g_epLastLoc[3] = {}, g_epLastExtraY = 0.0f;
-float           g_epDW[3] = {};          // INV-619: the whole world offset (d1 + d2) the camera base got, for dlgview.cpp
+float           g_epDW[3] = {};          // INV-619: eye offset before gameplay stabilization, for dlgview.cpp
 ULONGLONG       g_epDWMs = 0;
 uintptr_t       g_epOwner = 0;           // ... and the player object it was added for (vis+64 vfunc +8 = *(vis+80))
 // CROUCH HOLD (2026-10-25 (5), rig item 2; Jay: "fixing the offset should fix most of the issues"). duck_run1: the forward
@@ -34290,9 +34290,18 @@ void HtvRefuse(HtvWhy w)
     }
 }
 
+// The same eye and spine translations feed both the twist hold and
+// the animation lock. Their difference cancels the tracked head position.
+bool ReadEyeLever(float eye[12], float spine[12])
+{
+    const uintptr_t model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
+    return model && ReadAccessorMtx(g_getWorld, model, E6(8), eye) &&
+           ReadAccessorMtx(g_getWorld, model, E6(7), spine);
+}
+
 // Computes the body-local correction cl and its world form cw for this C75380 call. False = refused (cl = cw = 0, counted).
 // d1 = the cam_eye_forward offset this call (world). COST: listed in the trace (two matrix reads, five V2L, one helper read).
-bool HtvCompute(__int64 a1, const float d1[3], float cl[3], float cw[3])
+bool HtvCompute(__int64 a1, const float d1[3], float cl[3], float cw[3], float v[3])
 {
     cl[0] = cl[1] = cl[2] = cw[0] = cw[1] = cw[2] = 0.0f;
     const ULONGLONG now = GetTickCount64();
@@ -34303,10 +34312,8 @@ bool HtvCompute(__int64 a1, const float d1[3], float cl[3], float cw[3])
     uintptr_t owner = 0;
     if (!HtvOwner(a1, owner)) { HtvRefuse(kHtvFault); return false; }
     if (owner != camyaw::follow::g_htvObj) { HtvRefuse(kHtvObj); return false; }
-    const uintptr_t model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
     float mE[12], mS[12];
-    if (!model || !ReadAccessorMtx(g_getWorld, model, E6(8), mE) ||     // [ELEMMAP] eyecamera
-        !ReadAccessorMtx(g_getWorld, model, E6(7), mS)) {               // [ELEMMAP] hspine1
+    if (!ReadEyeLever(mE, mS)) {
         HtvRefuse(kHtvBones); return false;
     }
     float h[3];
@@ -34322,7 +34329,7 @@ bool HtvCompute(__int64 a1, const float d1[3], float cl[3], float cw[3])
     // a = HSPINE1 body-local - h = base - V2L(eye - HSPINE1) - h ; v = V2L(eye - HSPINE1 + d1)
     const float eMinusS[3] = { mE[3] - mS[3], mE[7] - mS[7], mE[11] - mS[11] };
     const float vW[3] = { eMinusS[0] + d1[0], eMinusS[1] + d1[1], eMinusS[2] + d1[2] };
-    float eSL[3], v[3];
+    float eSL[3];
     if (!HtvV2L(owner, eMinusS, eSL) || !HtvV2L(owner, vW, v)) { HtvRefuse(kHtvFault); return false; }
     const float a[3] = { base[0] - eSL[0] - h[0], base[1] - eSL[1] - h[1], base[2] - eSL[2] - h[2] };
     // P: only when HSPINE1's basis now IS the latched post-C06C60 basis (bit for bit); else C06C60 has not pitched it -> I.
@@ -34486,26 +34493,56 @@ bool ComfortReadSpine(uintptr_t vis, float out[3])
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void ComfortGround(__int64 a1, bool twistApplied, float d[3], float d1[3])
+void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float eye[3], float d[3], float d1[3])
 {
     static physical::GroundFilter state;
+    static struct Window {
+        ULONGLONG start = 0;
+        unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0;
+        float maxIdle = 0, maxMove = 0;
+    } w;
+    const auto cfg = physical::tuning;
+    const ULONGLONG now = GetTickCount64();
+    if (!w.start) { w.start = now; }
+    if (now - w.start >= 5000) {
+        LOG("boneblend: [CAMLOCK] lock %d strength %d bob %d sway %d | calls %u idle %u moving %u seeds %u second writes %u | "
+            "max correction idle %.2f mm moving %.2f mm", cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway,
+            w.calls, w.idle, w.moving, w.seeds, w.repeats, w.maxIdle * 1000.0f, w.maxMove * 1000.0f);
+        w = {};
+        w.start = now;
+    }
+    ++w.calls;
     physical::Sample s{};
     s.tick = camyaw::follow::g_motionTick;
     s.dt = camyaw::follow::g_motionDt;
     s.vis = static_cast<uintptr_t>(a1);
     s.moving = camyaw::follow::g_moving;
-    if (physical::tuning.strength <= 0 || !ComfortOnFoot() || RigClimbStateBlocked() ||
-        !camyaw::follow::g_htvValid || !HtvOwner(a1, s.player) || s.player != camyaw::follow::g_htvObj ||
+    if (cfg.strength <= 0 || !ComfortOnFoot() || RigClimbStateBlocked() ||
+        !camyaw::follow::g_htvValid || now - camyaw::follow::g_htvMs > 100 ||
+        !HtvOwner(a1, s.player) || s.player != camyaw::follow::g_htvObj ||
         BodyFollowCrouched() || ClimbActive() || !ComfortReadSpine(s.vis, s.spine) ||
         !RoomscaleGroundSample(s.player, s.walk, s.body, s.root)) {
         state = {};
         return;
     }
-    const auto correction = state.update(s, physical::tuning);
-    // Use the same yaw as the spine lever, then the transpose of V2L for
-    // world space. The stair offset is already in world vertical metres.
     float rotation[9]{}, local[3]{}, world[3]{};
     headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
+    if (cfg.lockAnimation) {
+        // HtvCompute returns early at zero gap, including straight runs.
+        // Otherwise reuse its exact sample of eye - HSPINE1 + d1.
+        if (!twistApplied) {
+            float mE[12], mS[12];
+            if (!ReadEyeLever(mE, mS)) { state = {}; return; }
+            const float vW[3] = { mE[3] - mS[3] + d1[0], mE[7] - mS[7] + d1[1], mE[11] - mS[11] + d1[2] };
+            if (!HtvV2L(s.player, vW, eye)) { state = {}; return; }
+        }
+        physical::AnimationPoint(s.spine, eye, twist, rotation, s.point);
+    }
+    const bool repeat = state.last.player == s.player && state.last.tick == s.tick;
+    const auto correction = state.update(s, cfg);
+    if (!state.last.player) { return; }
+    // Put the residual back in the current yaw frame and use V2L transpose
+    // to convert to world space. Steps are already in world vertical metres.
     headfollow::Mat3MulVecHt(rotation, correction.local, local);
     for (int i = 0; i < 3; ++i) {
         float axis[3]{}, col[3]{};
@@ -34515,8 +34552,14 @@ void ComfortGround(__int64 a1, bool twistApplied, float d[3], float d1[3])
             return;
         }
         world[i] = local[0]*col[0] + local[1]*col[1] + local[2]*col[2];
-        if (!(std::fabs(world[i]) < 0.08f)) { state = {}; return; }
+        if (!(std::fabs(world[i]) < (cfg.lockAnimation ? 0.26f : 0.08f))) { state = {}; return; }
     }
+    if (repeat) { ++w.repeats; }
+    if (state.seeded) { ++w.seeds; }
+    if (s.moving) { ++w.moving; } else { ++w.idle; }
+    float& peak = s.moving ? w.maxMove : w.maxIdle;
+    const float distance = VecLen(world[0], world[1], world[2]);
+    if (distance > peak) { peak = distance; }
     world[1] += correction.stepY;
     for (int i = 0; i < 3; ++i) {
         d[i] += world[i];
@@ -34726,6 +34769,7 @@ void EyePointApply(__int64 a1)
     }
     d1[1] += upM;   // cam_eye_up_mm: straight up (world Y), camera AND hand anchor
     float d[3] = { d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2] };
+    const float dialogue[3] = { d[0], d[1], d[2] };
     float loc[3] = {};
     uintptr_t owner = 0;
     // [LOADBEARING: hand-twist view hold] with comfort_body_follows_head=1 the view does not swing with the hands only because of
@@ -34733,8 +34777,9 @@ void EyePointApply(__int64 a1)
     float htvL[3] = {}, htvW[3] = {};
     if (ComfortBodyFollowsHead) {
         HtvTick();
-        const bool twistApplied = HtvCompute(a1, d1, htvL, htvW);
-        ComfortGround(a1, twistApplied, d, d1);
+        float eyeLocal[3]{};
+        const bool twistApplied = HtvCompute(a1, d1, htvL, htvW, eyeLocal);
+        ComfortGround(a1, twistApplied, htvL, eyeLocal, d, d1);
         g_htvCWCur[0] = htvW[0]; g_htvCWCur[1] = htvW[1]; g_htvCWCur[2] = htvW[2];
         g_htvGCur = camyaw::follow::g_htvValid ? camyaw::follow::g_htvGapDeg : 0.0f;
     }
@@ -34745,7 +34790,7 @@ void EyePointApply(__int64 a1)
     // what the HAND ANCHOR gets: + the hand-twist correction (world), so the hands stay on the controllers (§4, R5)
     g_epD1[0] = d1[0] + htvW[0]; g_epD1[1] = d1[1] + anchorExtraY + htvW[1]; g_epD1[2] = d1[2] + htvW[2];
     g_epD1Ms = GetTickCount64();
-    g_epDW[0] = d[0]; g_epDW[1] = d[1]; g_epDW[2] = d[2];   // what the VIEW got - dlgview.cpp adds it to a dialogue's point
+    memcpy(g_epDW, dialogue, sizeof(dialogue));   // Keep gameplay corrections out of the dialogue camera.
     g_epDWMs = g_epD1Ms;
     g_epOwner = owner;
     g_epLastExtraY = anchorExtraY;

@@ -28,6 +28,7 @@ static void stick()
 static void ground(float dt)
 {
     Settings cfg;
+    cfg.lockAnimation = false;
     Sample s;
     s.player = 1; s.vis = 2; s.walk = 3; s.body = 4;
     s.dt = dt; s.moving = true; s.spine[1] = 1.2f;
@@ -55,6 +56,7 @@ static void ground(float dt)
     ++s.tick;
     CHECK(f.update(s, cfg).stepY == 0);
     cfg = {};
+    cfg.lockAnimation = false;
     for (int i = 0; i < 60; ++i) {
         s.root[0] += dt * 4; s.root[1] += dt;
         ++s.tick;
@@ -72,6 +74,92 @@ static void ground(float dt)
     CHECK(closeEnough(f.update(s, cfg).local[1], -0.02f * std::exp(-dt / 0.24f)));
     ++s.tick; cfg.strength = 0;
     CHECK(f.update(s, cfg).local[1] == 0 && f.last.player == 0);
+}
+
+static void animation_lock(int hz)
+{
+    namespace hf = dlvr::headfollow;
+    Settings cfg;
+    CHECK(cfg.lockAnimation);
+    Sample s;
+    s.player = 1; s.vis = 2; s.walk = 3; s.body = 4;
+    s.dt = 1.0f / hz;
+    GroundFilter filter;
+    const float anchor[3] = { 0.0f, 1.52f, -0.08f };
+    // The game writes the camera on either side of a pitch operation.
+    // First idle, then run a corridor, then stop. Include a hand twist
+    // and an independent tracked head/neck arc on the second half.
+    for (int frame = 0; frame < 10 * hz; ++frame) {
+        const float t = frame * s.dt;
+        s.tick = frame;
+        s.moving = frame >= 3*hz && frame < 7*hz;
+        if (s.moving) { s.root[2] += 6.0f*s.dt; }
+        const float wave = s.moving ? std::sin(18.0f*t) : std::sin(1.8f*t);
+        const float gap = frame < 5*hz ? 0.0f : 32.0f*std::sin(4.0f*t);
+        float Y[9], target[3];
+        hf::FoldYawMat(gap, Y);
+        hf::Mat3MulVecHt(Y, anchor, target);
+        for (int pass = 0; pass < 2; ++pass) {
+            s.spine[0] = 0.012f*wave + 0.005f*pass;
+            s.spine[1] = 1.38f + (s.moving ? 0.042f : 0.005f)*wave;
+            s.spine[2] = 0.022f*wave;
+            const float a = pass ? 0.62f*std::cos(2*t) : 0;
+            const float c = std::cos(a), r = std::sin(a);
+            const float P[9] = { 1,0,0, 0,c,-r, 0,r,c };
+            const float arm[3] = { 0.015f*wave, 0.14f+0.011f*wave, -0.08f };
+            float v[3], twist[3], compensation[3];
+            hf::Mat3MulVecHt(P, arm, v);
+            hf::HandTwistViewCorrection(gap, s.spine, v, pass ? P : nullptr, twist);
+            AnimationPoint(s.spine, v, twist, Y, s.point);
+            auto d = filter.update(s, cfg);
+            CHECK(filter.seeded == (frame == 0 && pass == 0));
+            CHECK(d.stepY == 0);
+            hf::Mat3MulVecHt(Y, d.local, compensation);
+            for (int i = 0; i < 3; ++i) {
+                const float tracked = 0.17f*std::sin(t*3+i) + pass*0.001f;
+                const float view = tracked + s.spine[i] + v[i] + twist[i] + compensation[i];
+                CHECK(closeEnough(view, target[i] + tracked));
+            }
+        }
+    }
+    // Stair integration is once per tick even when the second camera write differs.
+    ++s.tick; s.moving = true; s.root[0] += 0.02f; s.root[1] += 0.12f;
+    const auto first = filter.update(s, cfg);
+    s.point[0] += 0.015f;
+    const auto second = filter.update(s, cfg);
+    CHECK(first.stepY == -0.08f && first.stepY == second.stepY);
+    CHECK(closeEnough(second.local[0], first.local[0] - 0.015f));
+    ++s.tick;
+    cfg.strength = 50; cfg.sway = 25; cfg.bob = 100;
+    auto partial = filter.update(s, cfg);
+    CHECK(closeEnough(partial.local[0], second.local[0]*0.375f) && partial.local[1] == 0);
+    CHECK(closeEnough(partial.stepY, -0.04f*std::exp(-s.dt/0.080f)));
+    cfg.sway = 100;
+    CHECK(filter.update(s, cfg).local[0] == 0);
+    cfg = {};
+    ++s.tick; s.point[0] = 0.36f;
+    auto bounded = filter.update(s, cfg);
+    CHECK(bounded.local[0] < -0.20f && bounded.local[0] >= -0.25001f);
+    s.point[0] = NAN;
+    CHECK(filter.update(s, cfg).local[0] == 0 && !filter.last.player);
+    s.point[0] = 0;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    ++s.tick; ++s.body; s.point[0] = 0.026f;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    ++s.tick; s.root[1] += 0.8f; s.point[0] = 0.01f;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    ++s.tick; s.spine[1] -= 0.25f;
+    CHECK(filter.update(s, cfg).local[1] == 0 && filter.seeded);
+    ++s.tick; s.dt = 0.2f;
+    CHECK(filter.update(s, cfg).local[0] == 0 && !filter.last.player);
+    ++s.tick; s.dt = 1.0f/hz;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    cfg.lockAnimation = false;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    cfg.lockAnimation = true;
+    CHECK(filter.update(s, cfg).local[0] == 0 && filter.seeded);
+    cfg.strength = 0;
+    CHECK(filter.update(s, cfg).local[0] == 0 && !filter.last.player);
 }
 
 static void yaw()
@@ -107,7 +195,7 @@ int main()
     CHECK(tuning.strength == 100 && !tuning.allowRotation && tuning.stairs && !tuning.bob && !tuning.sway);
     stick();
     const int rates[] = { 60, 72, 80, 90, 120, 144 };
-    for (const int hz : rates) { ground(1.0f / hz); }
+    for (const int hz : rates) { ground(1.0f / hz); animation_lock(hz); }
     yaw();
-    std::puts("Build 02 comfort motion tests passed");
+    std::puts("Build 05 camera lock, dual camera writes, 60-144 Hz, motion and yaw tests passed");
 }

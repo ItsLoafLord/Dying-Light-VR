@@ -21,6 +21,12 @@ int main(int argc, char** argv)
     CHECK(lean && room && lean->tab == "comfort" && lean->section == "main");
     CHECK(lean->type == "int" && lean->items.empty() && !lean->restart && !lean->locked);
     std::string cfg = "roomscale_enable=1\r\n";
+    const auto* anim = FindRow(rows, "comfort_animation_lock");
+    CHECK(anim && anim->tab == "comfort" && anim->section == "main");
+    CHECK(anim->type == "bool" && !anim->restart && !anim->locked && Visible(*anim, cfg, rows));
+    CHECK(CurrentValue(*anim, cfg) == "1");
+    cfg = ApplyEdits(cfg, rows, {{anim->key, "0"}});
+    CHECK(CurrentValue(*anim, cfg) == "0");
     CHECK(!Visible(*lean, cfg, rows) && Visible(*room, cfg, rows));
     CHECK(CurrentValue(*lean, cfg) == "25");
     cfg = ApplyEdits(cfg, rows, {{"comfort_body_lock", "1"}});
@@ -33,5 +39,8 @@ int main(int argc, char** argv)
     CHECK(!Visible(*lean, cfg, rows) && Visible(*room, cfg, rows) && CurrentValue(*room, cfg) == "1");
     cfg = ApplyEdits(cfg, rows, {{"comfort_body_lock", "1"}});
     CHECK(Visible(*lean, cfg, rows) && CurrentValue(*lean, cfg) == "0");
-    std::cout << "Launcher Body Lock slider visibility, 0-25 cm edits and saved zero passed.\n";
+    CHECK(Visible(*anim, cfg, rows) && CurrentValue(*anim, cfg) == "0");
+    cfg = ApplyEdits(cfg, rows, {{anim->key, "1"}});
+    CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*lean, cfg) == "0");
+    std::cout << "Camera animation lock, Body Lock slider visibility, 0-25 cm edits and saved zero passed.\n";
 }

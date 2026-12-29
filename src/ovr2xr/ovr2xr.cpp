@@ -486,6 +486,8 @@ struct Session {
     XrView views[2]{ { XR_TYPE_VIEW, nullptr, XrIdentity(), {} },
                      { XR_TYPE_VIEW, nullptr, XrIdentity(), {} } };
     XrPosef headPose = XrIdentity();
+    bool zeroLeanFrame = false;   // valid 0 cm roomscale pass at this frame boundary
+    bool zeroLeanPose = false;    // latched only with the new, valid eye poses
 
     // Frame-phase diagnostics.
     //
@@ -1244,8 +1246,8 @@ bool NeckPivotCompute(const XrPosef& raw, XrVector3f& out, bool* refused)
 // INV-740 (trace docs/traces/20261116_1101_roomscale_neck_point_dead_zone.md): ROOMSCALE's input. NeckPivotCompute keeps the eyes'
 // YAW arc while the decouple is on (base = head yaw, above), so every head turn moved roomscale's offset and walked the character
 // (~0.0844 m x the turn rate, applied in one physics step; > 0.1 m/s starts the game's walk bob). This removes the WHOLE arc - same gates
-// as NeckPivotCompute (head_neck_pivot on, |n| <= 300 mm; otherwise raw). Roomscale only; every other neck-pivot consumer is unchanged.
-// COST: one quaternion -> matrix and nine multiplies, once per frame (ApplyRoomscale).
+// Also used on the actual reported sample for Body Lock at 0 cm. Other limits
+// only require the roomscale pass. Neither path changes the raw eye poses.
 static bool NeckPivotNeckPoint(const XrPosef& raw, XrVector3f& out)
 {
     out = raw.position;
@@ -1698,6 +1700,8 @@ const Setting kSettings[] = {
           "Sprint catch-up (ms)", "VR Comfort", "Time constant after crossing the sprint angle. Lower values finish the turn sooner. Zero is instant."),
     S_INT("comfort_straight_deg", dlvr::physical::tuning.straightDeg, 0, 20,
           "Straight ahead (degrees)", "VR Comfort", "Keep near-forward stick input straight on foot. Full diagonals, strafing and backing up stay available. Zero disables it."),
+    S_BOOL("comfort_animation_lock", dlvr::physical::tuning.lockAnimation, "Camera animation lock", "VR Comfort",
+           "Hold the camera steady while standing, walking and sprinting. Use 100% stabilization with 0% bob and sway for full lock. Off uses Build 04 smoothing."),
     S_INT("comfort_stabilize_pct", dlvr::physical::tuning.strength, 0, 100,
           "Camera stabilization (%)", "VR Comfort", "Reduces game animation and step jolts. Zero also bypasses the forced turn filter. Headset motion stays direct."),
     S_INT("comfort_bob_pct", dlvr::physical::tuning.bob, 0, 100,
@@ -7864,6 +7868,7 @@ void LocateViews(Session* s)
             }
         }
         s->posesValid = oriOk && posOk;
+        if (s->posesValid) { s->zeroLeanPose = s->zeroLeanFrame; }
         if (oriOk && posOk && g_headLocatedOnce == 0) { InterlockedExchange(&g_headLocatedOnce, 1); }
 
         if (!oriOk || !posOk) {
@@ -8216,6 +8221,7 @@ static void ApplyBleed(Session* s)
 // create + destroy (ShiftAppSpaceTo; cheap on VDXR - FINDINGS S1).
 static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
 {
+    s->zeroLeanFrame = false;
     constexpr float kCatchS = 0.10f;   // the body is asked to close the remaining offset in this long
     constexpr float kMaxMps = 3.0f;    // never faster than a brisk real walk (a tracking glitch is not a step)
     struct Win {
@@ -8298,12 +8304,18 @@ static void ApplyRoomscale(Session* s, ::dlvr::roomscale::StepMode mode)
         w.absorbed += o.absorbedM;
         if (o.leanM > w.leanMax) { w.leanMax = o.leanM; }
         const float shM = std::sqrt(o.shiftX * o.shiftX + o.shiftZ * o.shiftZ);
+        // Keep the existing 1 mm threshold for recreating appSpace.
+        // At zero lean, finish centering on the pose that actually reaches
+        // the game, including when this early shift is smaller than 1 mm.
+        const bool zeroLean = mode.locked && mode.lockLeanCm == 0 && !standDown;
+        s->zeroLeanFrame = zeroLean && shM < 0.001f;
         if (shM >= 0.001f) {
             const float base[3] = { s->appBasePos.x, s->appBasePos.y, s->appBasePos.z };
             float out[3];
             ::dlvr::centre::ComposeBasePos(s->appBaseYawDeg, base, o.shiftX, o.shiftZ, out);
             XrResult cr = XR_SUCCESS;
             if (ShiftAppSpaceTo(s, XrVector3f{ out[0], out[1], out[2] }, &cr, false)) {
+                s->zeroLeanFrame = zeroLean;
                 ++w.shifts;
                 w.shifted += shM;
             }
@@ -9688,6 +9700,15 @@ ovr_GetTrackingState(ovrSession session, double absTime, ovrBool latencyMarker)
             np.sumMm = 0.0; np.maxMm = 0.0f;
             np.winStartMs = npNow;
         }
+    }
+    // The later eye midpoint and the earlier roomscale sample can differ.
+    // Remove only the remaining horizontal neck offset from the game report.
+    // d2 restores the physical eye arc separately. Leave XR submission,
+    // controller poses and the raw measurements used by the rig alone.
+    if (s->zeroLeanPose && s->posesValid) {
+        XrVector3f neck{};
+        NeckPivotNeckPoint(s->headPose, neck);
+        ::dlvr::roomscale::FinishZeroLean(neck.x, neck.z, head.position.x, head.position.z);
     }
     // HEAD-POSITION FOLD (SPEC-HEAD-POSITION-FOLD-2026-10-19): gamedll +C08100 puts HSPINE1 (the body's spine, and the eyecamera
     // = the camera position) at the head position we report rotated by the BODY frame (INV-306). Body-follows-head turns that frame

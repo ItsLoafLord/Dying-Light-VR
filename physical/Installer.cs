@@ -30,6 +30,7 @@ internal sealed class Installer
         public string original02 { get; set; }
         public string installer02 { get; set; }
         public string build03 { get; set; }
+        public string build04 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -41,7 +42,7 @@ internal sealed class Installer
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
         if (meta == null || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 04 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 05 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -186,12 +187,13 @@ internal sealed class Installer
         if (hasBackup) CheckBackup(backup, current, meta.stock);
         bool is02 = Equal(current, meta.original02) || Equal(current, meta.installer02);
         bool is03 = Equal(current, meta.build03);
-        bool is04 = Equal(current, meta.layer);
+        bool is04 = Equal(current, meta.build04);
+        bool is05 = Equal(current, meta.layer);
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
-            if (!hasBackup || !(is02 || is03 || is04))
-                throw new InvalidDataException("A complete Build 02, 03 or 04 installation and its original backup are required.");
+            if (!hasBackup || !(is02 || is03 || is04 || is05))
+                throw new InvalidDataException("A complete Build 02, 03, 04 or 05 installation and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -207,10 +209,10 @@ internal sealed class Installer
             }
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
-        if (hasBackup && is04)
-            return "Build 04 is already installed. Enable Body Lock in VR Comfort to adjust the lean limit.";
-        if (hasBackup ? !(is02 || is03 || Equal(current, meta.build01)) : !Equal(Digest(dll, true), meta.stock))
-            throw new InvalidDataException("Expected official 1.2.7 or Build 01, 02 or 03 with its original backup. No files changed.");
+        if (hasBackup && is05)
+            return "Build 05 is already installed. Camera animation lock is in VR Comfort.";
+        if (hasBackup ? !(is02 || is03 || is04 || Equal(current, meta.build01)) : !Equal(Digest(dll, true), meta.stock))
+            throw new InvalidDataException("Expected official 1.2.7 or Build 01, 02, 03 or 04 with its original backup. No files changed.");
 
         var newDll = Path.Combine(Bundle, Files[0]);
         var schema = Path.Combine(Bundle, "launcher_schema.json");
@@ -223,7 +225,7 @@ internal sealed class Installer
             "comfort_body_follows_head=1");
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
-        string previous = is03 ? "03" : is02 ? "02" : "01";
+        string previous = is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
         var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-" + previous + "-" + stamp) : backup;
         Snapshot(root, snapshot, current);
         try
@@ -243,6 +245,6 @@ internal sealed class Installer
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return "Build 04 installed. Enable Body Lock in VR Comfort to adjust the lean limit. Skip Repair and Update.";
+        return "Build 05 installed. Camera animation lock is in VR Comfort. Skip Repair and Update.";
     }
 }

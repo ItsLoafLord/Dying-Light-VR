@@ -1,4 +1,4 @@
-// Build 02. The inputs to the stabilizer exclude tracked pose and camera pitch.
+// Body-local animation filtering. Tracked head translation and the physical neck arc stay outside the filter.
 #pragma once
 #include "headfollow_logic.h"
 #include <cmath>
@@ -15,6 +15,7 @@ struct Settings {
     int sway = 0;
     bool allowRotation = false;
     bool stairs = true;
+    bool lockAnimation = true;
 };
 inline Settings tuning{};
 
@@ -38,11 +39,26 @@ inline void Straighten(float& x, float& y, int degrees)
     y = std::cos(a) * length;
 }
 
+// Remove the controller-driven twist from the *current* animation point.
+// Htv already compensated both the spine and the pitched eye lever. The
+// neutral target rotates with the look, independent of the player's hands.
+inline void AnimationPoint(const float spine[3], const float eye[3], const float twist[3],
+                           const float yaw[9], float point[3])
+{
+    const float x = spine[0] + eye[0] + twist[0];
+    const float y = spine[1] + eye[1] + twist[1];
+    const float z = spine[2] + eye[2] + twist[2];
+    for (int i = 0; i < 3; ++i) {
+        point[i] = yaw[i]*x + yaw[3+i]*y + yaw[6+i]*z;
+    }
+}
+
 struct Sample {
     uintptr_t player = 0, vis = 0, walk = 0, body = 0;
     unsigned tick = 0;
     float dt = 0;
     float spine[3]{};     // body-space L + R - S
+    float point[3]{};     // full animation offset, without hand twist, head or physical arc
     float root[3]{};      // world-space walk origin
     bool moving = false;
 };
@@ -53,6 +69,7 @@ struct Delta {
 struct GroundFilter {
     Sample last{};
     float center[3]{}, stairs = 0;
+    bool locked = false, seeded = false;
     Delta output{};
 
     Delta update(const Sample& s, const Settings& cfg)
@@ -61,37 +78,66 @@ struct GroundFilter {
             *this = {};
             return {};
         }
-        bool same = last.player == s.player && last.vis == s.vis && last.walk == s.walk && last.body == s.body;
-        if (same && last.tick == s.tick) { return output; }
+        const bool lock = cfg.lockAnimation;
+        const float* input = lock ? s.point : s.spine;
+        const bool owner = last.player == s.player && last.vis == s.vis &&
+                           last.walk == s.walk && last.body == s.body && locked == lock;
+        const bool repeat = owner && last.tick == s.tick;
         const float dx = s.root[0] - last.root[0], dz = s.root[2] - last.root[2], dy = s.root[1] - last.root[1];
         const float travel2 = dx*dx + dz*dz;
         const float maxTravel = 0.16f + s.dt * 14.0f;
-        same = same && s.tick == last.tick + 1 && std::fabs(dy) <= 0.26f && travel2 <= maxTravel * maxTravel;
+        bool same = owner && (repeat || s.tick == last.tick + 1) &&
+                    std::fabs(dy) <= 0.26f && travel2 <= maxTravel * maxTravel;
         for (int i = 0; i < 3; ++i) {
-            if (!(std::fabs(s.spine[i]) <= 3) || !std::isfinite(s.root[i])) {
+            if (!(std::fabs(s.spine[i]) <= 3) || !std::isfinite(s.root[i]) ||
+                !(std::fabs(input[i]) <= 3) || (lock && std::fabs(input[i] - s.spine[i]) > 0.55f)) {
                 *this = {};
                 return {};
             }
-            same = same && std::fabs(s.spine[i] - last.spine[i]) < 0.14f;
+            // Check the unpitched component only. The two eye samples can
+            // legitimately differ by the full pitch lever in the same tick.
+            same = same && (repeat || std::fabs(s.spine[i] - last.spine[i]) < 0.14f);
         }
-        last = s;
-        output = {};
-        if (!same) {
-            for (int i = 0; i < 3; ++i) { center[i] = s.spine[i]; }
+        seeded = !same;
+        if (seeded) {
+            last = s;
+            locked = lock;
+            output = {};
+            for (int i = 0; i < 3; ++i) { center[i] = input[i]; }
             stairs = 0;
             return {};
         }
-        // Only the animated spine term is filtered. Preserve a sustained posture
-        // change and settle quickly to neutral after stopping.
+        if (repeat && !lock) { return output; }
         const float gain = Percent(cfg.strength);
-        const float decay = std::exp(-s.dt / (s.moving ? 0.24f : 0.045f));
+        // A lock keeps the first valid point through idle, walk, sprint
+        // and stopping. No time integration or catch-up toward a breathing
+        // animation. Off preserves the Build 04 moving spine filter.
+        const float decay = lock ? 1.0f : std::exp(-s.dt / (s.moving ? 0.24f : 0.045f));
+        float length2 = 0;
         for (int i = 0; i < 3; ++i) {
-            const float residual = (center[i] - s.spine[i]) * decay;
-            center[i] = s.spine[i] + residual;
+            float residual = (center[i] - input[i]) * decay;
+            if (!lock) {
+                center[i] = input[i] + residual;
+                const float cap = i == 1 ? 0.05f : 0.035f;
+                residual = Limit(residual, -cap, cap);
+            }
             const float keep = Percent(i == 1 ? cfg.bob : cfg.sway);
-            const float cap = i == 1 ? 0.05f : 0.035f;
-            output.local[i] = gain * (1 - keep) * Limit(residual, -cap, cap);
+            output.local[i] = gain * (1 - keep) * residual;
+            length2 += output.local[i]*output.local[i];
         }
+        // Bound exceptional poses without switching the lock off mid-turn.
+        constexpr float maxCorrection = 0.25f;
+        if (lock && length2 > maxCorrection*maxCorrection) {
+            const float scale = maxCorrection / std::sqrt(length2);
+            for (float& v : output.local) { v *= scale; }
+        }
+        // C75380 writes before AND after look pitch. Recompute the residual
+        // for both writes, but integrate root travel just once per tick.
+        if (repeat) {
+            output.stepY = cfg.stairs ? gain * stairs : 0;
+            return output;
+        }
+        last = s;
         // Only abrupt grounded height impulses count. Don't integrate smooth
         // ramp travel, horizontal motion, or an elevator moving at rest.
         const bool impulse = s.moving && travel2 > 0.000001f && std::fabs(dy) >= 0.035f &&

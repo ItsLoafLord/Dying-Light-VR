@@ -1,4 +1,4 @@
-name: Physical turning 1.2.7 Build 04
+name: Physical turning 1.2.7 Build 05
 on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
@@ -22,8 +22,8 @@ jobs:
       - name: Compile Windows installer
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build04.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build04.cs physical\Installer.cs
-      - name: Test heading, movement, recentering and crouch
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build05.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build05.cs physical\Installer.cs
+      - name: Test camera lock, heading, movement, recentering and crouch
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -68,7 +68,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
-      - name: Verify visibility and saving zero with the launcher settings code
+      - name: Verify camera lock, visibility and saving zero with the launcher settings code
         shell: cmd
         run: body_lock_schema_test.exe physical-build\launcher_schema.json
       - name: Test the compiled window, installation, upgrades and rollback
@@ -80,6 +80,6 @@ jobs:
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build04-LeanLimit-Win64
+          name: DyingLightVR-1.2.7-Build05-CameraLock-Win64
           path: physical-build/
           if-no-files-found: error

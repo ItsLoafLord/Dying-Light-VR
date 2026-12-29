@@ -1,28 +1,36 @@
-# Dying Light VR 1.2.7 · Build 04
+# Dying Light VR 1.2.7 · Build 05
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 04 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 05 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build04.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build05.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 03 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 04** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 04** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 04**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 04 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 05** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 05** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 05**. If already on 1.2.7, use Launch Flat directly. |
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 04. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 05. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
 **Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. The direct upgrade from Build 01, either Build 02 package or Build 03 preserves your current settings, your original 1.2.7 backup and a separate snapshot of the previous build in the dlvr folder.
 
+## Camera animation lock
+
+In **VR Comfort**, turn **Camera animation lock** on and set **Camera stabilization** to **100%**, **Head bob retained** to **0%** and **Sway retained** to **0%**. These are the defaults. Upgrading keeps any percentages you saved.
+
+The lock holds the game's spine and eye offsets steady across standing, walking, sprinting and stopping on level ground. It applies the same correction to the hand anchor. It leaves your tracked head motion, physical turns and actual travel through the game intact. It resets for a different player, posture changes, loss of ground contact or tracking discontinuities. A large unexpected offset is bounded. It does not freeze movement on stairs, in scripted scenes or during parkour.
+
+For a comparison, keep Body Lock and the sliders unchanged. Watch a nearby doorframe while standing still, then sprint down a straight corridor and stop. Turn only **Camera animation lock** off for Build 04 smoothing and repeat. If a shake remains, note whether it is visible in the headset, the monitor mirror or both. The new `[CAMLOCK]` lines in `dlvr_ovr2xr.log` record how often the camera lock runs and the largest idle and moving corrections.
+
 ## Body Lock
 
 Enable **Body Lock** in **VR Comfort** to show **Body Lock lean limit (cm)**. The slider works live in the headset and in the launcher with the game closed. It starts at 25 cm and adjusts in 1 cm steps. Upgrading preserves your Body Lock choice.
 
-To try **0 cm**, sit or stand centered, then move the slider all the way left. Horizontal leaning no longer moves the view away from the body. Your view still rotates with your head, including the natural movement of your eyes around the neck pivot, and you can still crouch. If you want some give, compare 5 and 10 cm. Changing the limit while leaning can shift the view.
+Build 05 also cancels tiny residual horizontal offsets in the reported pose at 0 cm on foot. To try **0 cm**, sit or stand centered, then move the slider all the way left. Horizontal leaning no longer moves the view away from the body. Your view still rotates with your head, including the natural movement of your eyes around the neck pivot, and you can still crouch. If you want some give, compare 5 and 10 cm. Changing the limit while leaning can shift the view.
 
 - **On** keeps your feet in place during physical steps. The left stick still moves your character. Head turning, physical crouching and hand tracking remain active. The slider limits horizontal lean in every direction. The stick no longer pulls your view back to center.
 - **Off** brings back your saved **Roomscale** choice. If Roomscale is enabled, return within 5 cm of center after unlocking to resume physical walking. This prevents a held lean becoming an unexpected step. With Roomscale disabled, the usual gradual recentering during stick movement resumes.
@@ -43,6 +51,7 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Walking catch-up | 80 ms | 0–250 ms |
 | Sprint catch-up | 60 ms | 0–250 ms |
 | Straight ahead | 8° | 0–20° |
+| Camera animation lock | On | On or off |
 | Camera stabilization | 100% | 0–100% |
 | Head bob retained | 0% | 0–100% |
 | Sway retained | 0% | 0–100% |
@@ -51,7 +60,7 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 
 Your head controls the view. A glance inside the active angle keeps your path straight, including on the first stride. Cross the moving deadzone to start a turn that settles under your head. Catch-up is a time constant. After one time constant the body has covered about 63% of the turn. Zero gives immediate alignment. Crouching takes priority and uses walking catch-up. The straight-ahead cone affects near-forward movement on foot. Stick turning remains disabled.
 
-Stabilization reduces short spine oscillations during ordinary grounded travel and eases small stair impulses. Hands receive the same correction. Zero strength bypasses these filters and the new yaw hold. At full strength, enable **Allow forced camera turns** to compare native traversal turns. The hold covers recognized gameplay events such as a wall kick, zipline or stagger on the normal camera path. Vehicles, scripted cameras, dialogues, and cutscenes keep their own behavior. For cinematics, use the existing **Cutscenes on a screen** option.
+With the lock off, stabilization reduces short spine oscillations. With either setting, stabilization also eases small stair impulses when **Smooth stairs** is on. Zero strength bypasses both filters and the yaw hold. At full strength, enable **Allow forced camera turns** to compare native traversal turns. The hold covers recognized gameplay events such as a wall kick, zipline or stagger on the normal camera path. Vehicles, scripted cameras, dialogues, and cutscenes keep their own behavior. For cinematics, use the existing **Cutscenes on a screen** option.
 
 ## First check
 

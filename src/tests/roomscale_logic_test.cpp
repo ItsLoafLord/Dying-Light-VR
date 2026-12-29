@@ -282,8 +282,24 @@ static void body_lock_adjustable_lean()
     CHECK(mode.AllowStep(true, 0.08f, 0));
 }
 
+static void zero_lean_final_pose()
+{
+    // Slight prediction differences on either side of the 1 mm origin shift.
+    for (int i = -20; i <= 20; ++i) {
+        const float neck = i * 0.0001f;
+        float x = 0.063f + neck, z = -0.042f - neck;
+        FinishZeroLean(neck, -neck, x, z);
+        CHECK(Near(x, 0.063f) && Near(z, -0.042f));
+    }
+    float x = 0.4f, z = 0;
+    FinishZeroLean(0.4f, 0, x, z);
+    FinishZeroLean(NAN, 0, x, z);
+    CHECK(x == 0.4f && z == 0);
+}
+
 int main()
 {
+    zero_lean_final_pose();
     body_lock_adjustable_lean();
     body_lock_holds_lean_and_never_drives();
     body_lock_release_waits_for_a_neutral_head();
