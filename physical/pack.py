@@ -39,7 +39,7 @@ for name in [b'ovr_GetTrackingState', b'ovr_SubmitFrame', b'dlvr_FilterScePad']:
     assert name in binary, name
 
 angles = [
-    ('stand', 5, 'Standing', "Free look while standing. The body follows the part of a turn beyond this angle."),
+    ('stand', 5, 'Standing', "Look around inside this angle. Turn farther and the body catches up completely, even with the stick centered."),
     ('walk', 5, 'Walking', "How far you can look to either side before your body turns while walking."),
     ('sprint', 5, 'Sprinting', "How far you can look to either side before your body turns while sprinting."),
     ('crouch', 12, 'Crouching', "Applies to physical and button crouching, including while moving."),
@@ -55,18 +55,20 @@ for key, default, label, help_text in angles:
 motion = [
     ('comfort_body_lock', 'bool', 1, 0, 1, 'Body Lock',
      "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
-    ('comfort_body_lock_lean_cm', 'int', 1, 0, 25, 'Body Lock lean limit (cm)',
+    ('comfort_body_lock_lean_cm', 'int', 0, 0, 25, 'Body Lock lean limit (cm)',
      "How far you can lean horizontally with Body Lock on. Set to 0 to cancel horizontal lean. Turning and vertical movement still work. Adjust while centered."),
-    ('comfort_stand_follow_ms', 'int', 120, 0, 250, 'Standing catch-up (ms)',
+    ('comfort_stand_follow_ms', 'int', 60, 0, 250, 'Standing catch-up (ms)',
      "Time for the body to follow a turn beyond the standing deadzone. Lower values turn faster. Zero is instant. Grabbing a fixed object pauses body turning."),
-    ('comfort_walk_follow_ms', 'int', 80, 0, 250, 'Walking catch-up (ms)',
+    ('comfort_walk_follow_ms', 'int', 60, 0, 250, 'Walking catch-up (ms)',
      "Time for the body to catch up while walking, including crouch walking. Zero is instant."),
     ('comfort_sprint_follow_ms', 'int', 60, 0, 250, 'Sprint catch-up (ms)',
      "Time constant after crossing the sprint angle. Lower values finish the turn sooner. Zero is instant."),
     ('comfort_direction_deg', 'int', 5, 0, 30, 'Movement direction deadzone (degrees)',
      "Keep moving straight during small head turns. Look farther to steer. Zero makes movement follow your body as in Build 06."),
-    ('comfort_straight_deg', 'int', 8, 0, 20, 'Straight ahead (degrees)',
-     "Keep near-forward stick input straight on foot. Full diagonals, strafing and backing up stay available. Zero disables it."),
+    ('comfort_straight_deg', 'int', 15, 0, 20, 'Four-direction stick assist (degrees)',
+     "Steady forward, backward, left and right stick input on foot. Diagonals and speed are preserved. Zero disables assistance."),
+    ('comfort_strafe_pct', 'int', 100, 0, 100, 'Strafe and reverse smoothing (%)',
+     "Reduce small horizontal jolts during sideways and backward travel with Camera animation lock on. Zero disables it. Head tracking stays direct."),
     ('comfort_animation_lock', 'bool', 1, 0, 1, 'Camera animation lock',
      "Hold the camera steady while standing, walking and sprinting. Use 100% stabilization with 0% bob and sway for full lock. Off uses Build 04 smoothing."),
     ('comfort_stabilize_pct', 'int', 100, 0, 100, 'Camera stabilization (%)',
@@ -103,7 +105,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build07.exe', out)
+shutil.copy2('Build08.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -115,7 +117,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='07', upstream=pins,
+manifest = dict(build='08', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -123,6 +125,7 @@ manifest = dict(build='07', upstream=pins,
                 build04='e6a99fdc0b4d910a1cfdedcb0b33f15be7e3653a8e057a9c4419180af20ccda5',
                 build05='5669535f07f21ed74e412359c7fa21dbaab7027a33d58df51094c0e2c7eda2c9',
                 build06='60e75fdb068c8f0ea82841a6ed725cb02786c42d457c939c1f6f3cab6fdcaa0c',
+                build07='e619be1ee1751e132326c6a1841e658df45301cece1759600b9ea61c02958294',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

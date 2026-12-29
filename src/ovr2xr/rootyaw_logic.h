@@ -18,6 +18,32 @@ inline float WrapPi(float a)
     return a;
 }
 
+// Compare changes, since the chosen bone column has an arbitrary rest offset.
+// Engine field yaw increases opposite to atan2(x,z). Reuse a stable local
+// pose through physical turns instead of taking new idle samples mid-turn.
+struct TurnMonitor {
+    unsigned long long owner = 0, stamp = 0;
+    float reference = 0, startFacing = 0, startRoot = 0, peak = 0;
+
+    bool sample(unsigned long long id, unsigned long long ms, float facing, float root)
+    {
+        if (!id || id != owner || ms - stamp > 150) {
+            owner = id;
+            stamp = ms;
+            reference = startFacing = facing;
+            startRoot = root;
+            peak = 0;
+            return false;
+        }
+        stamp = ms;
+        const float mismatch = std::fabs(WrapPi((facing-startFacing) + (root-startRoot)));
+        if (mismatch > peak) { peak = mismatch; }
+        if (std::fabs(WrapPi(facing-reference)) < 0.008726646f) { return false; }
+        reference = facing;
+        return true;
+    }
+};
+
 // The rotation column (0..2) closest to the horizontal plane (smallest |y| over its length); -1 if every column is degenerate.
 inline int MostHorizontalCol(const float* m12)
 {

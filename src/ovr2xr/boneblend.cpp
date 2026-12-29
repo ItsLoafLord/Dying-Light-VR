@@ -21245,7 +21245,23 @@ void Hold(void* ent)
     // STANDING: record samples; the latch takes one >= kLatchAgeMs old once still for kStillHoldMs (never the first step's)
     float sx = 0.0f, sy = 0.0f;
     const bool stickIdle = !GetControllerStick(kLeftHand, sx, sy) || (sx * sx + sy * sy < kStick * kStick);
-    if (g_slow && stickIdle) { if (!g_stillSinceMs) { g_stillSinceMs = now; g_ringN = 0; } } else { g_stillSinceMs = 0; g_ringN = 0; }
+    // A physical turn is not an idle pose, even at zero stick input.
+    static ry::TurnMonitor monitor;
+    static ULONGLONG report = 0;
+    unsigned long long owner = 0;
+    const float target = HeadFollowFoldedForSolve(&owner) * (ry::kPi / 180.0f);
+    const bool turned = monitor.sample(owner, now, target, objH);
+    if (now - report >= 1000 && owner) {
+        LOG("boneblend: [BODYTURN] stick %.2f %.2f | facing delta %.1f model delta %.1f peak difference %.1f deg | "
+            "root local %.1f chest local %.1f latched %d", sx, sy,
+            ry::WrapPi(target-monitor.startFacing)*57.29578f, ry::WrapPi(monitor.startRoot-objH)*57.29578f,
+            monitor.peak*57.29578f, hRl*57.29578f, hS3*57.29578f, g_latched ? 1 : 0);
+        report = now;
+        monitor.startFacing = target;
+        monitor.startRoot = objH;
+        monitor.peak = 0;
+    }
+    if (g_slow && stickIdle && !turned) { if (!g_stillSinceMs) { g_stillSinceMs = now; g_ringN = 0; } } else { g_stillSinceMs = 0; g_ringN = 0; }
     if (!g_stillSinceMs) { g_walking = true; }   // moving (speed or stick) - EyePointApply holds the face offset
     if (g_stillSinceMs) {
         g_ringMs[g_ringHead] = now; g_ringRootH[g_ringHead] = hRl; g_ringHsOff[g_ringHead] = hsOffNow;
@@ -22622,6 +22638,7 @@ ULONGLONG g_htvMs     = 0;
 unsigned  g_motionTick = 0;
 float     g_motionDt = 0;
 bool      g_moving = false, g_constrained = false;
+physical::Travel g_travel = physical::Travel::Idle;
 
 void PublishTorso(float gapXrDeg, bool folding)
 {
@@ -22706,6 +22723,7 @@ float FacingWithNeck(uintptr_t a1, float folded, float dt)
     // different cadence, so it only reads this published result.
     const bool travel = walking && ComfortOnFoot() && !uipin::GameMenuOpen() &&
                         !OverlayVisible() && !CalibScreenActive();
+    if (travel) { g_travel = physical::Classify(sx, sy); }
     PublishTorso(g_direction.update(g_neck, n, travel, dt, physical::tuning.directionDeg, tau), true);
     g_htvGapDeg = headfollow::Wrap180(after - look);   // the body's turn off the look: the view hold's G
     g_htvAfter  = after;
@@ -22879,6 +22897,7 @@ void Before(uintptr_t a1, float h, float dt, const headfollow::FixedGrips& grips
     ++g_motionTick;
     g_motionDt = dt;
     g_moving = false;
+    g_travel = physical::Travel::Idle;
     const bool on = ComfortBodyFollowsHead;
     uintptr_t vt = 0;
     bool fault = false;
@@ -22941,6 +22960,7 @@ void Before(uintptr_t a1, float h, float dt, const headfollow::FixedGrips& grips
     g_constrained = lookOnBody || held;
     if (canFollow && foldOk && !lookOnBody && !held) {
         bodyTurn = FacingWithNeck(a1, g_s.folded, dt);
+        if (!g_cf.catchingUp && !g_neck.aligning) { g_neck.releasing = false; }
     } else {
         g_neck.have = false; // discard a stale turn after a cutscene, pipe, climb or controller change
         PublishTorso(0.0f, false);
@@ -34534,7 +34554,8 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     static struct Window {
         ULONGLONG start = 0;
         unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0, resumes = 0;
-        float maxIdle = 0, maxMove = 0, maxStep = 0;
+        float maxIdle = 0, maxMove = 0, maxStep = 0, maxStride = 0;
+        unsigned left = 0, right = 0, reverse = 0;
     } w;
     static const char* lastStop = nullptr;
     static float previousPoint[3]{};
@@ -34547,6 +34568,8 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             "max correction idle %.2f mm moving %.2f mm | skipped %u resumed %u max corrected animation step %.2f mm",
             cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway, w.calls, w.idle, w.moving, w.seeds, w.repeats,
             w.maxIdle * 1000.0f, w.maxMove * 1000.0f, w.calls - w.idle - w.moving, w.resumes, w.maxStep * 1000.0f);
+        LOG("boneblend: [STRAFE] valid writes left %u right %u reverse %u | smoothing %d peak %.2f mm",
+            w.left, w.right, w.reverse, cfg.strafePct, w.maxStride * 1000.0f);
         w = {};
         w.start = now;
     }
@@ -34557,14 +34580,16 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     s.dt = camyaw::follow::g_motionDt;
     s.vis = static_cast<uintptr_t>(a1);
     s.moving = camyaw::follow::g_moving;
+    s.travel = camyaw::follow::g_travel;
     const auto priorTick = state.last.tick;
     const bool hadAnchor = state.last.player != 0;
     const bool wasPaused = state.paused != nullptr;
     // Log transitions once, including a timeout while a guard stays closed.
     const auto stopped = [&]() {
         if (hadAnchor && (!wasPaused || !state.paused)) {
-            LOG("boneblend: [CAMLOCK_EVENT] %s reason=%s tick=%u moving=%d gap=%u",
-                state.paused ? "pause" : "reset", state.event, s.tick, s.moving ? 1 : 0, s.tick - priorTick);
+            LOG("boneblend: [CAMLOCK_EVENT] %s reason=%s tick=%u moving=%d gap=%u direction=%d",
+                state.paused ? "pause" : "reset", state.event, s.tick, s.moving ? 1 : 0, s.tick - priorTick,
+                static_cast<int>(s.travel));
         }
         if (hadAnchor || !lastStop) { lastStop = state.event; }
         havePoint = false;
@@ -34641,7 +34666,14 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     float& peak = s.moving ? w.maxMove : w.maxIdle;
     const float distance = VecLen(world[0], world[1], world[2]);
     if (distance > peak) { peak = distance; }
+    if (s.travel == physical::Travel::Left) { ++w.left; }
+    if (s.travel == physical::Travel::Right) { ++w.right; }
+    if (s.travel == physical::Travel::Reverse) { ++w.reverse; }
+    const float stride = VecLen(correction.offsetX, 0, correction.offsetZ);
+    if (stride > w.maxStride) { w.maxStride = stride; }
+    world[0] += correction.offsetX;
     world[1] += correction.stepY;
+    world[2] += correction.offsetZ;
     for (int i = 0; i < 3; ++i) {
         d[i] += world[i];
         d1[i] += world[i];

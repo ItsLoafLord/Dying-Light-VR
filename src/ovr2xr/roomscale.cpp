@@ -69,7 +69,7 @@ bool DiagRoomscaleProbe = false;
 //      Tier A (Jay verified: run 4 "View stayed on my body, stick walking felt normal"; ticked "Roomscale" at session end).
 bool  RoomscaleEnable = true;
 bool  ComfortBodyLock = true;
-int   ComfortBodyLockLeanCm = 1;
+int   ComfortBodyLockLeanCm = 0;
 // [DEP: roomscale_lean_max_m] required-for=how far the view may lean past a body that cannot follow (a wall, a stand-down state)
 //      before the rest is absorbed into the origin (RoomscaleLeanMaxM; Jay: "That's correct" to the wall rule). tree=INERT at
 //      roomscale_enable=0. Tier D.

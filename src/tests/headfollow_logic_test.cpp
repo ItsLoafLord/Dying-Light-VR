@@ -78,14 +78,17 @@ static void standing_rate_and_grabs()
             for (int i = 0; i < count; ++i) {
                 NeckHoldStep(neck, 1, sign*35.0f, false, dt, 20, 0.12f);
             }
-            CHECK(Near(neck.yaw, sign*15.0f*(1 - std::exp(-count*dt/0.12f))));
-            const float held = neck.yaw;
-            NeckHoldStep(neck, 1, held + sign*10, false, dt, 20, 0.12f);
-            CHECK(Near(neck.yaw, held) && !neck.aligning);
-            NeckHoldStep(neck, 1, sign*35.0f, false, dt, 20, 0);
-            CHECK(Near(neck.yaw, sign*15.0f));
+            CHECK(Near(neck.yaw, sign*35.0f*(1 - std::exp(-count*dt/0.12f))));
+            for (int i = 0; i < hz; ++i) {
+                NeckHoldStep(neck, 1, sign*35.0f, false, dt, 20, 0.12f);
+            }
+            CHECK(Near(neck.yaw, sign*35.0f) && !neck.aligning);
+            NeckHoldStep(neck, 1, sign*25.0f, false, dt, 20, 0);
+            CHECK(Near(neck.yaw, sign*35.0f)); // glance
+            NeckHoldStep(neck, 1, 0, false, dt, 20, 0);
+            CHECK(Near(neck.yaw, 0));
             NeckHoldStep(neck, 1, sign*35.0f, false, dt, 0, 0.25f);
-            CHECK(sign*neck.yaw > 15 && sign*neck.yaw < 35);
+            CHECK(sign*neck.yaw > 0 && sign*neck.yaw < 35);
             NeckHoldStep(neck, 1, sign*35.0f, false, dt, 0, 0);
             CHECK(Near(neck.yaw, sign*35.0f));
             auto cap = NeckHoldStep(neck, 1, sign*90.0f, false, dt, 25, 0.25f);
@@ -129,7 +132,7 @@ static void standing_rate_and_grabs()
                 CHECK(!n.reset && std::fabs(Wrap180(neck.yaw - previous)) <= 450*dt + 0.0001f);
             }
             CHECK(!grab.catchingUp && Near(s.folded, h));
-            CHECK(Near(Wrap180(FacingGap(neck.yaw, flip != 0) - h), -25.0f));
+            CHECK(Near(Wrap180(FacingGap(neck.yaw, flip != 0) - h), 0.0f));
             // A glance within the cone on release must not turn the body.
             s.folded = body;
             grab.update(s, 7, 163, dt, true, true);
@@ -144,7 +147,7 @@ static void standing_rate_and_grabs()
             CHECK(grab.update(s, 8, 12, dt, false, true).addToFields == 12 && !grab.catchingUp);
         }
     }
-    std::puts("Build 06 standing deadzone, follow rate and fixed-grip checks complete");
+    std::puts("Build 08 standing deadzone, follow rate and fixed-grip checks complete");
 }
 
 static void folding_moves_body_not_camera()
@@ -1087,32 +1090,28 @@ static void neck_holds_inside_range()
     CHECK(NearDeg(s.yaw, 0.0f));
 }
 
-// Past the range the head pulls the body round; turning back the body stays where it was pulled.
-static void neck_pulls_at_range_and_stays()
+// Replay a turn from idle with and without stick movement, including
+// reversals across the yaw seam and releasing the stick halfway through.
+static void neck_standing_turns()
 {
-    NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
-    float h = 0.0f;
-    NeckOut o{};
-    for (int i = 0; i < 60; ++i) { h += 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // 60 deg left
-    CHECK(NearDeg(o.gapXrDeg, -40.0f));
-    CHECK(o.clamped);
-    CHECK(NearDeg(s.yaw, 20.0f));   // pulled 20 deg
-    for (int i = 0; i < 20; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }   // back to 40
-    CHECK(NearDeg(o.gapXrDeg, -20.0f));
-    CHECK(NearDeg(s.yaw, 20.0f));
-}
-
-// Mirror: to the right.
-static void neck_pulls_right()
-{
-    NeckHoldState s;
-    NeckHoldStep(s, 1, 0.0f, false, 0.011f, 40.0f);
-    float h = 0.0f;
-    NeckOut o{};
-    for (int i = 0; i < 50; ++i) { h -= 1.0f; o = NeckHoldStep(s, 1, h, false, 0.011f, 40.0f); }
-    CHECK(NearDeg(o.gapXrDeg, 40.0f));
-    CHECK(NearDeg(s.yaw, -10.0f));
+    for (int hz : {60,72,80,90,120,144}) {
+        for (int sign : {-1,1}) {
+            const float dt = 1.0f / hz;
+            NeckHoldState idle, walk, mixed;
+            for (int i = 0; i <= hz*2; ++i) {
+                const float angle = Wrap180(sign * (165.0f + 90.0f * (i < hz ? i * dt : 1.0f)));
+                auto o = NeckHoldStep(idle, 1, angle, false, dt, 5, 0.060f);
+                NeckHoldStep(walk, 1, angle, true, dt, 5, 0.060f);
+                NeckHoldStep(mixed, 1, angle, i < hz/2, dt, 5, 0.060f);
+                CHECK(NearDeg(idle.yaw, walk.yaw) && NearDeg(idle.yaw, mixed.yaw));
+                CHECK(std::fabs(o.gapXrDeg) < 12);
+            }
+            CHECK(NearDeg(idle.yaw, -sign*105.0f) && !idle.aligning);
+            const float end = idle.yaw;
+            NeckHoldStep(idle, 1, end - 4, false, dt, 5, 0.060f);
+            CHECK(NearDeg(idle.yaw, end));
+        }
+    }
 }
 
 // Walking eases the body back under the head (gap -> 0); after ~3 time constants it is within 5 % of where it started.
@@ -1204,7 +1203,9 @@ static void physical_heading()
         NeckHoldStep(s, 1, 10, true, 0.1f, 6);
         CHECK(std::fabs(s.yaw - (10.0f + 20.0f * std::exp(-0.1f / kNeckRecentreTauS))) < 0.001f);
         NeckHoldStep(s, 1, 10, false, dt, 25);
-        CHECK(!s.aligning);
+        CHECK(s.aligning); // stopping does not cancel the turn
+        for (int i = 0; i < hz; ++i) { NeckHoldStep(s, 1, 10, false, dt, 25); }
+        CHECK(!s.aligning && Near(s.yaw,10));
         // Starting while glancing keeps the heading, including when sprinting.
         const float held = s.yaw;
         const auto firstStride = NeckHoldStep(s, 1, 10, true, dt, 10);
@@ -1233,8 +1234,7 @@ int main()
 {
     physical_heading();
     neck_holds_inside_range();
-    neck_pulls_at_range_and_stays();
-    neck_pulls_right();
+    neck_standing_turns();
     neck_recentres_while_walking();
     neck_resets_on_jump_and_new_object();
     neck_wraps_across_180();

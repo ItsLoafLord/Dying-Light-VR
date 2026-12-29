@@ -17,13 +17,59 @@ static void stick()
         CHECK(x == u && y == v);
         Straighten(u, v, 8);
         CHECK(closeEnough(u*u + v*v, 0.64f));
-        if (std::abs(degrees) <= 8) { CHECK(closeEnough(u, 0) && closeEnough(v, 0.8f)); }
-        if (std::abs(degrees) >= 40) { CHECK(closeEnough(x, u) && closeEnough(y, v)); }
-        if (std::abs(degrees) > 8 && std::abs(degrees) < 40) { CHECK(u*x > 0 && std::fabs(u) < std::fabs(x)); }
+        const int dist = std::abs((degrees + 225) % 90 - 45);
+        const float minor = std::fmin(std::fabs(u), std::fabs(v));
+        if (dist <= 8) { CHECK(closeEnough(minor, 0)); }
+        if (dist >= 40) { CHECK(closeEnough(x, u) && closeEnough(y, v)); }
+        if (dist > 8 && dist < 40) { CHECK(minor > 0 && minor < std::fmin(std::fabs(x), std::fabs(y))); }
+        CHECK(u*x + v*y > 0.62f);
     }
     float x = 0.01f, y = 0.12f;
     Straighten(x, y, 8);
     CHECK(x == 0.01f && y == 0.12f);
+}
+
+static void lateral(int hz)
+{
+    CHECK(Classify(-1,0) == Travel::Left && Classify(1,0) == Travel::Right);
+    CHECK(Classify(0,-1) == Travel::Reverse && Classify(0,1) == Travel::Forward);
+    CHECK(Classify(0,0.1f) == Travel::Idle);
+    const Travel directions[] = {Travel::Left, Travel::Right, Travel::Reverse, Travel::Forward};
+    for (auto direction : directions) {
+        Sample s;
+        GroundFilter filter;
+        Settings cfg;
+        s.player=1; s.vis=2; s.walk=3; s.body=4;
+        s.moving=true; s.travel=direction; s.dt=1.0f/hz;
+        const bool sideways = direction == Travel::Left || direction == Travel::Right;
+        const int axis = sideways ? 0 : 2;
+        const float speed = direction == Travel::Left || direction == Travel::Reverse ? -3.0f : 3.0f;
+        for (int i=0; i<2*hz; ++i) {
+            s.tick++;
+            const float noise = i<hz ? 0.0f : (i%2 ? 0.003f : -0.003f);
+            s.root[axis] = i*speed*s.dt + noise;
+            const auto d = filter.update(s,cfg);
+            const auto repeat = filter.update(s,cfg);
+            CHECK(repeat.offsetX == d.offsetX && repeat.offsetZ == d.offsetZ);
+            CHECK(closeEnough(sideways ? d.offsetZ : d.offsetX,0));
+            if (i<hz || i>=hz+2) {
+                CHECK(closeEnough(sideways ? d.offsetX : d.offsetZ, direction == Travel::Forward ? 0 : -noise));
+            }
+        }
+        ++s.tick;
+        s.root[axis] += speed*s.dt*0.1f;
+        const auto cap = filter.update(s,cfg);
+        CHECK(std::hypot(cap.offsetX,cap.offsetZ) <= 0.00601f);
+        ++s.tick;
+        cfg.strafePct=0;
+        const auto off=filter.update(s,cfg);
+        CHECK(off.offsetX==0 && off.offsetZ==0);
+        ++s.tick;
+        cfg.strafePct=100;
+        s.travel=Travel::Idle; s.moving=false;
+        const auto stop=filter.update(s,cfg);
+        CHECK(stop.offsetX==0 && stop.offsetZ==0);
+    }
 }
 
 static void ground(float dt)
@@ -285,11 +331,11 @@ static void yaw()
 int main()
 {
     CHECK(tuning.directionDeg == 5);
-    CHECK(tuning.standMs == 120 && tuning.walkMs == 80 && tuning.sprintMs == 60 && tuning.straightDeg == 8);
+    CHECK(tuning.standMs == 60 && tuning.walkMs == 60 && tuning.sprintMs == 60 && tuning.straightDeg == 15 && tuning.strafePct == 100);
     CHECK(tuning.strength == 100 && !tuning.allowRotation && tuning.stairs && !tuning.bob && !tuning.sway);
     stick();
     const int rates[] = { 60, 72, 80, 90, 120, 144 };
-    for (const int hz : rates) { ground(1.0f / hz); animation_lock(hz); continuity(hz); }
+    for (const int hz : rates) { lateral(hz); ground(1.0f / hz); animation_lock(hz); continuity(hz); }
     yaw();
-    std::puts("Build 07 camera lock, recovery, dual camera writes, 60-144 Hz, motion and yaw tests passed");
+    std::puts("Build 08 camera lock, recovery, dual camera writes, 60-144 Hz, motion and yaw tests passed");
 }

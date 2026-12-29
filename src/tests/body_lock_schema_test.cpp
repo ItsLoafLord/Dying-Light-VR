@@ -26,23 +26,28 @@ int main(int argc, char** argv)
     CHECK(direction && straight && direction->tab == "comfort" && direction->section == "main");
     CHECK(direction->type == "int" && direction->items.empty() && direction->lo == 0 && direction->hi == 30);
     CHECK(!direction->restart && !direction->locked && Visible(*direction, cfg, rows));
-    CHECK(CurrentValue(*direction, cfg) == "5" && CurrentValue(*straight, cfg) == "8");
+    CHECK(CurrentValue(*direction, cfg) == "5" && CurrentValue(*straight, cfg) == "15");
     for (const auto& setting : std::vector<std::pair<std::string, std::string>>{
         {"comfort_deadzone_walk_deg", "5"}, {"comfort_deadzone_sprint_deg", "5"},
-        {"comfort_deadzone_crouch_deg", "12"}, {"comfort_walk_follow_ms", "80"},
+        {"comfort_deadzone_crouch_deg", "12"}, {"comfort_walk_follow_ms", "60"},
         {"comfort_sprint_follow_ms", "60"}, {"comfort_body_lock", "1"}}) {
         const auto* row = FindRow(rows, setting.first);
         CHECK(row && CurrentValue(*row, cfg) == setting.second);
     }
     for (int i = 30; i >= 0; --i) {
         cfg = ApplyEdits(cfg, rows, {{direction->key, std::to_string(i)}});
-        CHECK(CurrentValue(*direction, cfg) == std::to_string(i) && CurrentValue(*straight, cfg) == "8");
+        CHECK(CurrentValue(*direction, cfg) == std::to_string(i) && CurrentValue(*straight, cfg) == "15");
     }
+    const auto* strafe = FindRow(rows, "comfort_strafe_pct");
+    CHECK(strafe && strafe->tab == "comfort" && !strafe->locked && !strafe->restart);
+    CHECK(strafe->lo == 0 && strafe->hi == 100 && CurrentValue(*strafe, cfg) == "100");
+    cfg = ApplyEdits(cfg, rows, {{strafe->key, "0"}});
+    CHECK(CurrentValue(*strafe, cfg) == "0" && CurrentValue(*straight, cfg) == "15");
     const auto* stand = FindRow(rows, "comfort_deadzone_stand_deg");
     const auto* rate = FindRow(rows, "comfort_stand_follow_ms");
     CHECK(stand && rate && rate->tab == "comfort" && rate->section == "main");
     CHECK(rate->type == "int" && !rate->locked && !rate->restart && Visible(*rate, cfg, rows));
-    CHECK(CurrentValue(*rate, cfg) == "120" && CurrentValue(*stand, cfg) == "5");
+    CHECK(CurrentValue(*rate, cfg) == "60" && CurrentValue(*stand, cfg) == "5");
     for (int i = 0; i <= 250; ++i) {
         cfg = ApplyEdits(cfg, rows, {{rate->key, std::to_string(i)}});
         CHECK(CurrentValue(*rate, cfg) == std::to_string(i) && CurrentValue(*stand, cfg) == "5");
@@ -56,7 +61,7 @@ int main(int argc, char** argv)
     cfg = ApplyEdits(cfg, rows, {{anim->key, "0"}});
     CHECK(CurrentValue(*anim, cfg) == "0");
     CHECK(Visible(*lean, cfg, rows) && !Visible(*room, cfg, rows));
-    CHECK(CurrentValue(*lean, cfg) == "1");
+    CHECK(CurrentValue(*lean, cfg) == "0");
     cfg = ApplyEdits(cfg, rows, {{"comfort_body_lock", "0"}});
     CHECK(!Visible(*lean, cfg, rows) && Visible(*room, cfg, rows));
     cfg = ApplyEdits(cfg, rows, {{"comfort_body_lock", "1"}});
@@ -73,6 +78,6 @@ int main(int argc, char** argv)
     cfg = ApplyEdits(cfg, rows, {{anim->key, "1"}});
     CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*lean, cfg) == "0");
     CHECK(Visible(*rate, cfg, rows) && CurrentValue(*rate, cfg) == "0" && CurrentValue(*stand, cfg) == "12");
-    CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*straight, cfg) == "8");
-    std::cout << "Build 07 defaults, independent movement angle, follow rates, Body Lock, camera lock and saved zeros passed.\n";
+    CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*straight, cfg) == "15");
+    std::cout << "Build 08 defaults, independent movement angle, follow rates, Body Lock, camera lock and saved zeros passed.\n";
 }

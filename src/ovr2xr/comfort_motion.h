@@ -7,11 +7,12 @@
 namespace dlvr::physical {
 
 struct Settings {
-    int standMs = 120;
-    int walkMs = 80;
+    int standMs = 60;
+    int walkMs = 60;
     int sprintMs = 60;
     int directionDeg = 5;
-    int straightDeg = 8;
+    int straightDeg = 15;
+    int strafePct = 100;
     int strength = 100;
     int bob = 0;
     int sway = 0;
@@ -24,21 +25,32 @@ inline Settings tuning{};
 inline float Limit(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
 inline float Percent(int value) { return Limit(static_cast<float>(value), 0, 100) / 100.0f; }
 
-// Remap the remaining forward cone continuously back to 40 degrees.
-// Radial speed, full diagonals and all rearward directions are untouched.
+// Work in the nearest cardinal axis. Blend to unchanged input by 40
+// degrees on either side, leaving a continuous band around every diagonal.
 inline void Straighten(float& x, float& y, int degrees)
 {
-    if (degrees <= 0 || !(y > 0) || !(x*x + y*y > 0.04f) ||
+    if (degrees <= 0 || !(x*x + y*y > 0.04f) ||
         !std::isfinite(x) || !std::isfinite(y)) { return; }
+    const bool horizontal = std::fabs(x) > std::fabs(y);
+    float& major = horizontal ? x : y;
+    float& minor = horizontal ? y : x;
     constexpr float radians = 0.01745329252f;
     constexpr float edge = 40.0f * radians;
     const float cone = Limit(static_cast<float>(degrees), 0, 20) * radians;
-    const float angle = std::atan2(std::fabs(x), y);
+    const float angle = std::atan2(std::fabs(minor), std::fabs(major));
     if (angle >= edge) { return; }
     const float a = angle <= cone ? 0.0f : (angle - cone) * edge / (edge - cone);
     const float length = std::sqrt(x*x + y*y);
-    x = std::copysign(std::sin(a) * length, x);
-    y = std::cos(a) * length;
+    minor = std::copysign(std::sin(a) * length, minor);
+    major = std::copysign(std::cos(a) * length, major);
+}
+
+enum class Travel { Idle, Forward, Left, Right, Reverse };
+inline Travel Classify(float x, float y)
+{
+    if (!std::isfinite(x) || !std::isfinite(y) || x*x+y*y <= 0.04f) { return Travel::Idle; }
+    if (std::fabs(x) > std::fabs(y)) { return x < 0 ? Travel::Left : Travel::Right; }
+    return y < 0 ? Travel::Reverse : Travel::Forward;
 }
 
 // Remove the controller-driven twist from the *current* animation point.
@@ -64,16 +76,46 @@ struct Sample {
     float point[3]{};     // full animation offset, without hand twist, head or physical arc
     float root[3]{};      // world-space walk origin
     bool moving = false;
+    Travel travel = Travel::Idle;
 };
 struct Delta {
     float local[3]{};
     float stepY = 0;
+    float offsetX = 0, offsetZ = 0; // camera and hand anchor only, world metres
 };
 struct GroundFilter {
     Sample last{};
     float center[3]{}, stairs = 0;
     bool locked = false, seeded = false;
     Delta output{};
+    float priorX = 0, priorZ = 0;
+    bool haveStride = false;
+
+    // Short-period unevenness in the game's walk origin survives an
+    // animation lock. Subtract a quarter of the second difference: an
+    // alternating error cancels, constant speed has zero lag. Normalize
+    // the previous displacement to this tick's duration. Never integrate
+    // the offset or pass it back to locomotion or the tracked pose.
+    void smoothStride(const Sample& s, float dx, float dz, float gain)
+    {
+        output.offsetX = output.offsetZ = 0;
+        const bool side = s.travel == Travel::Left || s.travel == Travel::Right || s.travel == Travel::Reverse;
+        const bool valid = gain > 0 && side && s.moving && last.moving && s.travel == last.travel &&
+            !resumed && s.dt <= 0.035f && last.dt <= 0.035f &&
+            dx*dx + dz*dz < 100.0f*s.dt*s.dt;
+        if (valid && haveStride && dx*priorX + dz*priorZ > 0) {
+            const float ratio = s.dt / last.dt;
+            const float x = 0.25f*(priorX*ratio - dx);
+            const float z = 0.25f*(priorZ*ratio - dz);
+            const float length = std::sqrt(x*x + z*z);
+            const float scale = gain * (length > 0.006f ? 0.006f/length : 1.0f);
+            output.offsetX = x * scale;
+            output.offsetZ = z * scale;
+        }
+        priorX = dx;
+        priorZ = dz;
+        haveStride = valid;
+    }
 
     // A missed read must never extend the lifetime of the reference. Age
     // is measured from the last validated tick, even on a second eye write.
@@ -104,7 +146,7 @@ struct GroundFilter {
             event = retain ? "grace-expired" : why;
             return;
         }
-        seeded = resumed = false;
+        seeded = resumed = haveStride = false;
         output = {};
         stairs = 0;
         if (!paused) { paused = why; }
@@ -151,6 +193,7 @@ struct GroundFilter {
         seeded = event != nullptr;
         if (seeded) {
             last = s;
+            haveStride = false;
             locked = lock;
             output = {};
             for (int i = 0; i < 3; ++i) { center[i] = input[i]; }
@@ -203,6 +246,7 @@ struct GroundFilter {
             output.stepY = cfg.stairs ? gain * stairs : 0;
             return output;
         }
+        smoothStride(s, dx, dz, lock ? gain * Percent(cfg.strafePct) : 0.0f);
         last = s;
         // Only abrupt grounded height impulses count. Don't integrate smooth
         // ramp travel, horizontal motion, or an elevator moving at rest.

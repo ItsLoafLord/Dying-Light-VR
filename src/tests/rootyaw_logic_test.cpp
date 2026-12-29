@@ -172,6 +172,13 @@ static void deliberate_misses()
 
 int main()
 {
+    TurnMonitor monitor;
+    Check(!monitor.sample(1, 1, 3.13f, -3.13f), "first sample");
+    Check(!monitor.sample(1, 14, 3.134f, -3.134f), "tiny motion");
+    Check(monitor.sample(1, 28, -3.13f, 3.13f) && monitor.peak < 0.001f, "turn across seam");
+    Check(monitor.sample(1, 42, -2.9f, 3.13f) && monitor.peak > 0.2f, "stuck model");
+    Check(!monitor.sample(2, 55, 0, 0) && monitor.peak == 0, "player switch");
+    Check(!monitor.sample(2, 300, 2, 0) && monitor.peak == 0, "stale reference");
     pre_rot_y_moves_heading_only();
     local_from_world_recomposes();
     spine_top_from_old_worlds_lands_on_target();

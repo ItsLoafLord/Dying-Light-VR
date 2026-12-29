@@ -415,7 +415,7 @@ inline TorsoOut TorsoGapStep(TorsoState& s, unsigned long long obj, const TorsoI
     return o;
 }
 
-// For this physical-turning build the view always tracks the HMD. While moving,
+// For this physical-turning build the view always tracks the HMD. Standing or moving,
 // crossing the selected angle starts a turn that completes even after the gap
 // falls back inside the threshold. Otherwise a steady run would crab sideways
 // forever after a corner. Hold small glances when the body has settled.
@@ -448,6 +448,7 @@ struct NeckHoldState {
     bool               have = false;
     unsigned long long obj  = 0;
     bool               aligning = false;
+    bool               releasing = false;
 };
 
 // At the first free tick after a grip, start from the actual body yaw.
@@ -456,6 +457,7 @@ inline void SeedGrabRelease(NeckHoldState& neck, unsigned long long player, floa
 {
     neck = {};
     neck.obj = player;
+    neck.releasing = true;
     neck.have = true;
     neck.lastH = neck.yaw = FacingGap(Wrap180(bodyDeg), flip);
 }
@@ -476,50 +478,34 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
         s.obj = obj;
         s.yaw = h;
         s.have = true;
-        s.aligning = false;
+        s.aligning = s.releasing = false;
         o.reset = true;
     }
     s.lastH = h;
     float gap = Wrap180(s.yaw - h);
-    if (!moving) {
-        // While standing the body follows only the excess beyond the cone.
-        // A returning glance cancels the pull immediately. Keep the existing
-        // 40 degree torso limit even at slow follow speeds.
-        s.aligning = false;
-        if (std::fabs(gap) > rangeDeg) {
-            const float edge = std::copysign(rangeDeg, gap);
-            const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
-            const float decay = tauS > 0 && std::isfinite(tauS) ? std::exp(-d / tauS) : 0.0f;
-            gap = edge + (gap - edge) * decay;
-            if (std::fabs(gap - edge) <= kNeckSettleDeg) { gap = edge; }
-            if (std::fabs(gap) > kTorsoMaxGapDeg) { gap = std::copysign(kTorsoMaxGapDeg, gap); }
-            s.yaw = Wrap180(h + gap);
+    // The cone only starts a turn. Finish it even when the stick is released
+    // mid-turn, otherwise the model can be left at the edge of the cone.
+    if (std::fabs(gap) > rangeDeg) { s.aligning = true; }
+    if (s.aligning) {
+        const float d = std::isfinite(dt) && dt > 0 && dt < 0.25f ? dt : 0.0f;
+        // Preserve immediate direct steering for a zero walking deadzone.
+        const bool smooth = !(moving && rangeDeg <= 0) && tauS > 0 && std::isfinite(tauS);
+        float next = smooth ? gap * std::exp(-d / tauS) : 0.0f;
+        if (std::fabs(next) <= kNeckSettleDeg) { next = 0; }
+        // The release fold is rate limited. Crossing a large deadzone must
+        // not dump the accumulated gap into the model on a single tick.
+        if (s.releasing) {
+            const float limit = std::fmin(15.0f, kClimbFoldRateDegPerS * d);
+            if (std::fabs(next - gap) > limit) { next = gap - std::copysign(limit, gap); }
+        }
+        if (std::fabs(next) > kTorsoMaxGapDeg) {
+            next = std::copysign(kTorsoMaxGapDeg, next);
             o.clamped = true;
         }
-    } else if (rangeDeg <= 0.0f) {
-        s.aligning = false;
-        o.clamped = gap != 0;
-        s.yaw = h;
-        gap = 0;
-    } else {
-        // Crossing the threshold is the only trigger, even on the first stride.
-        if (std::fabs(gap) > rangeDeg) {
-            s.aligning = true;
-        }
-        if (s.aligning) {
-            const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
-            gap *= tauS > 0.0f && std::isfinite(tauS) ? std::exp(-d / tauS) : 0.0f;
-            if (std::fabs(gap) > kTorsoMaxGapDeg) {
-                gap = std::copysign(kTorsoMaxGapDeg, gap);
-                o.clamped = true;
-            }
-            if (std::fabs(gap) <= kNeckSettleDeg) {
-                gap = 0.0f;
-                s.aligning = false;
-            }
-            s.yaw = Wrap180(h + gap);
-            o.recentring = true;
-        }
+        gap = next;
+        s.yaw = Wrap180(h + gap);
+        o.recentring = true;
+        if (gap == 0) { s.aligning = s.releasing = false; }
     }
     o.gapXrDeg = gap;
     return o;
@@ -540,7 +526,7 @@ struct MovementDirection {
             // Off returns the exact Build 06 gap, including the body's
             // smoothing. A new stride never inherits an unfinished turn.
             heading = body;
-            heading.aligning = false;
+            heading.aligning = heading.releasing = false;
             return pose.gapXrDeg;
         }
         const float range = static_cast<float>(degrees > 30 ? 30 : degrees);

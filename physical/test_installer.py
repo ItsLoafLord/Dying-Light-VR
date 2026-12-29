@@ -53,11 +53,12 @@ def profile():
     assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
     assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
     settings = json.loads(read(schema))['settings']
-    assert meta['build'] == '07'
+    assert meta['build'] == '08'
     recommended = {
         'comfort_deadzone_stand_deg': '5', 'comfort_deadzone_walk_deg': '5', 'comfort_deadzone_sprint_deg': '5',
-        'comfort_stand_follow_ms': '120', 'comfort_walk_follow_ms': '80', 'comfort_sprint_follow_ms': '60',
-        'comfort_body_lock': '1', 'comfort_body_lock_lean_cm': '1', 'comfort_direction_deg': '5',
+        'comfort_stand_follow_ms': '60', 'comfort_walk_follow_ms': '60', 'comfort_sprint_follow_ms': '60',
+        'comfort_body_lock': '1', 'comfort_body_lock_lean_cm': '0', 'comfort_direction_deg': '5',
+        'comfort_straight_deg': '15', 'comfort_strafe_pct': '100', 'comfort_forced_rotation': '0',
     }
     # The DLL and launcher supply defaults for unset values. The optional
     # install profile writes the same values over existing movement edits.
@@ -81,7 +82,7 @@ def profile():
     assert (anim['label'], anim['type'], anim['default']) == ('Camera animation lock', 'bool', '1')
     assert 'show_if' not in anim
     rate, = [r for r in settings if r['key'] == 'comfort_stand_follow_ms']
-    assert (rate['type'], rate['lo'], rate['hi'], rate['default'], rate['items']) == ('int', 0, 250, '120', [])
+    assert (rate['type'], rate['lo'], rate['hi'], rate['default'], rate['items']) == ('int', 0, 250, '60', [])
     assert rate['label'] == 'Standing catch-up (ms)' and 'show_if' not in rate
     for name in ('stand_follow_ms', 'animation_lock', 'body_lock', 'body_lock_lean_cm', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
                  'bob_pct', 'sway_pct', 'forced_rotation', 'stairs'):
@@ -100,7 +101,7 @@ def profile():
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
     # Recognize every previous package, including the script-free installer refresh.
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07'):
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
         write(manifest, json.dumps(meta))
@@ -118,16 +119,17 @@ def profile():
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
-    # Apply the optional profile on an existing 07 and on a direct 06 upgrade.
+    # Apply the optional profile on an existing 08 and on a direct 07 upgrade.
     # Include duplicate and mixed-case old settings to check last-value behavior.
     untouched = ['mirror=1', 'roomscale_enable=0', 'comfort_animation_lock=0', 'comfort_deadzone_crouch_deg=2',
-                 'comfort_forced_rotation=1', 'comfort_straight_deg=20']
-    for previous in ('07', '06'):
-        if previous == '06':
-            write(dll, 'simulated build06')
-            write(ready, meta['build06'])
+                 'comfort_sway_pct=5', 'comfort_bob_pct=3']
+    for previous in ('08', '07'):
+        if previous == '07':
+            write(dll, 'simulated build07')
+            write(ready, meta['build07'])
         write(cfg, '\n'.join(untouched) + '\ncomfort_walk_follow_ms=5\ncomfort_sprint_follow_ms=5\n'
               'comfort_stand_follow_ms=25\ncomfort_body_lock=0\ncomfort_body_lock_lean_cm=0\n'
+              'comfort_forced_rotation=1\ncomfort_straight_deg=20\ncomfort_strafe_pct=0\n'
               'comfort_direction_deg=0\n Comfort_direction_deg = 29')
         saved = digest(cfg)
         run(exe, '--install-defaults', game)
@@ -135,14 +137,14 @@ def profile():
         assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous}-*/ovr2xr.txt')}
         expected = untouched + ['comfort_body_follows_head=1'] + [f'{k}={v}' for k, v in recommended.items()]
         assert sorted(read(cfg).splitlines()) == sorted(expected)
-        snapshots = set(config.glob('PhysicalTurning-07-*'))
+        snapshots = set(config.glob('PhysicalTurning-08-*'))
         run(exe, '--install-defaults', game)
-        assert set(config.glob('PhysicalTurning-07-*')) == snapshots
+        assert set(config.glob('PhysicalTurning-08-*')) == snapshots
         assert digest(backup / dll.name) == original[dll]
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 to 06 upgrades, movement defaults, saved settings, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01 to 07 upgrades, movement defaults, saved settings, idempotency and restore passed.')
 
 
 def launcher():
@@ -188,7 +190,7 @@ def launcher():
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 07, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 08, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -198,7 +200,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 07')
-    exe, manifest = bundle / 'Build07.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 08')
+    exe, manifest = bundle / 'Build08.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()
