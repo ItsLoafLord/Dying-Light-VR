@@ -96,8 +96,8 @@ struct GrabTurn {
         if (holding || !canFollow) { return Update(s, player, h, false); }
         if (!catchingUp) { return Update(s, player, h, true); }
         // Limit a stalled frame to 15 degrees. The camera carries the rest.
-        const float step = dt > 0 && dt < 0.25f ?
-            kClimbFoldRateDegPerS * (dt < 1.0f/30 ? dt : 1.0f/30) : 0.0f;
+        const float travel = dt > 0 && dt < 0.25f ? kClimbFoldRateDegPerS * dt : 0.0f;
+        const float step = travel < 15.0f ? travel : 15.0f;
         const auto result = UpdateToward(s, player, h, h, step);
         if (std::fabs(result.addend) < 0.001f) { catchingUp = false; }
         return result;
