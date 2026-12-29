@@ -13,6 +13,13 @@ struct Settings {
     int directionDeg = 5;
     int straightDeg = 15;
     int strafePct = 100;
+    int forwardPct = 100;
+    int gapMs = 80;
+    int downDeg = 55;
+    bool sharedHeading = true;
+    bool armedHeading = true;
+    bool eyeAnchor = true;
+    bool motionTrace = false;
     int strength = 100;
     int bob = 0;
     int sway = 0;
@@ -24,6 +31,38 @@ inline Settings tuning{};
 
 inline float Limit(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
 inline float Percent(int value) { return Limit(static_cast<float>(value), 0, 100) / 100.0f; }
+
+// The tracking yaw already removed from the pose is the horizontal bearing
+// of forward. Near vertical, forward is poorly conditioned. Measure the
+// bearing of the right ear relative to that same yaw. Keep the residual
+// in the view, never rotate an XR pose or a controller. OpenXR +Y is up.
+inline float BodyHeading(float rawDeg, bool flip, const float stripped[4], int startDeg)
+{
+    if (startDeg <= 0) { return rawDeg; }
+    const float x = stripped[0], y = stripped[1], z = stripped[2], w = stripped[3];
+    const float down = 2.0f * (y*z - w*x);
+    constexpr float rad = 0.01745329252f;
+    const float start = Limit(static_cast<float>(startDeg), 1, 75);
+    if (!(down > std::sin(start*rad))) { return rawDeg; }
+    const float rightX = 1 - 2*(y*y + z*z), rightZ = 2*(w*y - x*z);
+    if (!(rightX*rightX + rightZ*rightZ > 0.01f)) { return rawDeg; }
+    const float pitch = std::asin(Limit(down, 0, 1)) / rad;
+    const float t = Limit((pitch - start)/(82.0f - start), 0, 1);
+    const float weight = t*t*(3-2*t);
+    const float offset = std::atan2(rightZ, rightX) / rad;
+    return headfollow::Wrap180(rawDeg + (flip ? -offset : offset) * weight);
+}
+
+// The body turn published for both the rig and holsters is in engine
+// degrees. Convert exactly once to the XR frame used by the holsters.
+inline bool SharedFacing(const Settings& cfg, bool armed, bool placing, bool fresh,
+                         float engineDeg, bool flip, float& xrRadians)
+{
+    if (placing || !fresh || !(armed ? cfg.armedHeading : cfg.sharedHeading) ||
+        !std::isfinite(engineDeg)) { return false; }
+    xrRadians = headfollow::Wrap180(flip ? -engineDeg : engineDeg)*0.01745329252f;
+    return true;
+}
 
 // Work in the nearest cardinal axis. Blend to unchanged input by 40
 // degrees on either side, leaving a continuous band around every diagonal.
@@ -67,6 +106,16 @@ inline void AnimationPoint(const float spine[3], const float eye[3], const float
     }
 }
 
+// Reconstruct the non-tracked part directly from this write of the
+// local camera base. Restoring center changes neither actual travel nor
+// this frame's tracked head, including physical crouch and the neck arc.
+inline void EyeAnchorPoint(const float base[3], const float head[3], const float face[3],
+                           const float twist[3], const float yaw[9], float out[3])
+{
+    const float body[] = {base[0]-head[0], base[1]-head[1], base[2]-head[2]};
+    AnimationPoint(body, face, twist, yaw, out);
+}
+
 struct Sample {
     uintptr_t player = 0, vis = 0, walk = 0, body = 0;
     unsigned tick = 0;
@@ -76,6 +125,7 @@ struct Sample {
     float point[3]{};     // full animation offset, without hand twist, head or physical arc
     float root[3]{};      // world-space walk origin
     bool moving = false;
+    bool uncertainWalk = false; // only the state bit, every pose read still succeeded
     Travel travel = Travel::Idle;
 };
 struct Delta {
@@ -90,6 +140,27 @@ struct GroundFilter {
     Delta output{};
     float priorX = 0, priorZ = 0;
     bool haveStride = false;
+    bool direct = false, bridging = false;
+    unsigned confirmedTick = 0;
+    uint64_t confirmedMs = 0;
+    float confirmedY = 0;
+
+    // Never extend the window on an uncertain tick, even on the second
+    // camera write. Only use the current live sample on level ground.
+    bool canBridge(const Sample& s, const Settings& cfg) const
+    {
+        if (!locked || !cfg.lockAnimation || direct != cfg.eyeAnchor || !last.player || paused ||
+            cfg.gapMs <= 0 || last.player != s.player || last.vis != s.vis ||
+            last.walk != s.walk || last.body != s.body || !recent(s)) { return false; }
+        const unsigned ticks = s.tick - confirmedTick;
+        const auto limit = static_cast<unsigned>(Limit(static_cast<float>(cfg.gapMs), 0, 150));
+        const float dx = s.root[0] - last.root[0], dz = s.root[2] - last.root[2];
+        return s.stampMs - confirmedMs <= limit && ticks <= 32 &&
+               ticks * last.dt * 1000 <= limit + 0.001f &&
+               std::fabs(s.root[1] - confirmedY) < 0.025f &&
+               std::fabs(s.root[1] - last.root[1]) < 0.012f &&
+               dx*dx + dz*dz <= 0.16f*0.16f;
+    }
 
     // Short-period unevenness in the game's walk origin survives an
     // animation lock. Subtract a quarter of the second difference: an
@@ -99,8 +170,7 @@ struct GroundFilter {
     void smoothStride(const Sample& s, float dx, float dz, float gain)
     {
         output.offsetX = output.offsetZ = 0;
-        const bool side = s.travel == Travel::Left || s.travel == Travel::Right || s.travel == Travel::Reverse;
-        const bool valid = gain > 0 && side && s.moving && last.moving && s.travel == last.travel &&
+        const bool valid = gain > 0 && s.travel != Travel::Idle && s.moving && last.moving && s.travel == last.travel &&
             !resumed && s.dt <= 0.035f && last.dt <= 0.035f &&
             dx*dx + dz*dz < 100.0f*s.dt*s.dt;
         if (valid && haveStride && dx*priorX + dz*priorZ > 0) {
@@ -146,7 +216,7 @@ struct GroundFilter {
             event = retain ? "grace-expired" : why;
             return;
         }
-        seeded = resumed = haveStride = false;
+        seeded = resumed = haveStride = bridging = false;
         output = {};
         stairs = 0;
         if (!paused) { paused = why; }
@@ -174,7 +244,7 @@ struct GroundFilter {
         if (!last.player) { event = "initial"; }
         else if (last.player != s.player || last.vis != s.vis) { event = "player-changed"; }
         else if (last.walk != s.walk || last.body != s.body) { event = "walk-body-changed"; }
-        else if (locked != lock) { event = "mode-changed"; }
+        else if (locked != lock || (lock && direct != cfg.eyeAnchor)) { event = "mode-changed"; }
         else if ((lock && !recent(s)) || (!lock && ticks > 1)) { event = "tick-gap"; }
         else if (std::fabs(dy) > 0.26f) { event = "height-jump"; }
         else if (travel2 > maxTravel * maxTravel) { event = "position-jump"; }
@@ -190,11 +260,22 @@ struct GroundFilter {
                 event = "spine-jump";
             }
         }
+        if (s.uncertainWalk && (event || !canBridge(s, cfg))) {
+            interrupt(s, "walk-state-0x2", true);
+            return {};
+        }
+        bridging = s.uncertainWalk;
+        if (!bridging) {
+            confirmedTick = s.tick;
+            confirmedMs = s.stampMs;
+            confirmedY = s.root[1];
+        }
         seeded = event != nullptr;
         if (seeded) {
             last = s;
             haveStride = false;
             locked = lock;
+            direct = cfg.eyeAnchor;
             output = {};
             for (int i = 0; i < 3; ++i) { center[i] = input[i]; }
             stairs = returnTime = 0;
@@ -246,7 +327,8 @@ struct GroundFilter {
             output.stepY = cfg.stairs ? gain * stairs : 0;
             return output;
         }
-        smoothStride(s, dx, dz, lock ? gain * Percent(cfg.strafePct) : 0.0f);
+        const int stride = s.travel == Travel::Forward ? cfg.forwardPct : cfg.strafePct;
+        smoothStride(s, dx, dz, lock ? gain * Percent(stride) : 0.0f);
         last = s;
         // Only abrupt grounded height impulses count. Don't integrate smooth
         // ramp travel, horizontal motion, or an elevator moving at rest.

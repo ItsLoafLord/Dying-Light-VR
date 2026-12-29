@@ -19646,6 +19646,20 @@ static void LeftGunCullTick(void* ent)
     g_lcElem = s_cr.active ? s_cr.onElem : -1;
 }
 
+// Diagnostics only. These are the final holder targets for the current
+// player update, even for a weapon worn on the opposite hand.
+struct MotionItems {
+    unsigned valid = 0;
+    float xyz[2][3]{};
+    void record(int slot, const float m[12])
+    {
+        valid |= 1u << slot;
+        for (int i=0; i<3; ++i) { xyz[slot][i] = m[4*i+3]; }
+    }
+};
+MotionItems g_motionItems;
+void MotionTraceTick();
+
 void ItemCtlPlace(void* ent)
 {
     if (!ItemPlaceFromController || !ent) { return; }
@@ -20452,12 +20466,16 @@ void ItemCtlPlace(void* ent)
         if (C.virt) {
             // virtual holder: there is no holder element - the root-level elements written above ARE the weapon.
             // placed= counts an update only if at least one of them landed THIS update.
-            if (s_orphOk[hand] > orphOkBefore) { ++s_ok[hand]; }
+            if (s_orphOk[hand] > orphOkBefore) {
+                ++s_ok[hand];
+                if (physical::tuning.motionTrace) { g_motionItems.record(hand, w); }
+            }
         } else if (SafeSetWorldApi(s_setW, reinterpret_cast<void*>(item), C.holderId, w)) {
             ++s_ok[hand];
             // the swing's Holder self-check (trace 20261213_1300): what was written, for swing.cpp's BlFrame to compare with what it reads.
             // COST: two interlocked increments + 14 stores per slot-0 write.
             if (hand == 0) { PlacedHolderStash(item, w); }
+            if (physical::tuning.motionTrace) { g_motionItems.record(hand, w); }
             // [GUNHAND]: the RIGHT slot's placement, exactly as written. Off: one bool test.
             if (DiagGunHand && hand == 0) {
                 GunHandPublish(item, C.holderId, C.cls, w, ghWrist, ghRelR, ghRelT, g.drawn, usedRel);
@@ -21430,7 +21448,9 @@ void __fastcall HookTail(void* ent)
     if (DiagBodyWriters) { BodyWritersTail(); }
     // [ITEMCTL] - then the placement itself, so the probe above always reports
     // the ENGINE's result rather than ours.
+    g_motionItems.valid = 0;
     ItemCtlPlace(ent);
+    MotionTraceTick();
     // a gun wielded LEFT: its object (the cull box) onto l_handholder - trace 20261212_1540. No gun left: one load.
     LeftGunCullTick(ent);
     // [LOADBEARING: rig_two_hand_pin] phase 1b: the gun's holderl relative to the right snapshot it was just built from, and
@@ -22609,6 +22629,7 @@ uintptr_t g_pausedVtRva = 0;
 // addendum, hy37). The float travels as its bit pattern so a reader never sees a torn value. COST: two interlocked stores per
 // local player update.
 volatile LONG     g_pubFoldedBits = 0;
+volatile LONG64   g_sharedTurn = 0; // yaw bits and publication time in one atomic sample
 volatile LONGLONG g_pubObj        = 0;
 void PublishFolded(float folded, unsigned long long obj)
 {
@@ -22967,6 +22988,13 @@ void Before(uintptr_t a1, float h, float dt, const headfollow::FixedGrips& grips
         bodyTurn = ActualBodyTurn(a1, g_s.folded);   // the root may still sit off the look while the engine chases it back
     }
     PublishFolded(bodyTurn, g_s.obj);
+    // The fixed-grip path publishes the actual held turn too. Neither
+    // hand extension nor a weapon swing is a world attachment.
+    const bool publish = on && foldOk && (held || (canFollow && !lookOnBody && g_htvValid));
+    unsigned yawBits = 0;
+    memcpy(&yawBits, &bodyTurn, sizeof(yawBits));
+    const auto tagged = (static_cast<unsigned long long>(GetTickCount()) << 32) | yawBits;
+    InterlockedExchange64(&g_sharedTurn, publish ? static_cast<LONG64>(tagged) : 0);
 
     if (!g_saidFirst) {
         g_saidFirst = true;
@@ -23314,7 +23342,7 @@ void __fastcall Hook(void* self, float dt, char reset)
     // ONE head-yaw snapshot for this update: the body-follows-head fold below and D2's camera addend after the chase
     // must use the same h, or the camera total would carry the difference.
     XrQuaternionf sy{};
-    float h = 0.0f;
+    float h = 0.0f, bodyHead = 0.0f;
     if (local) {
         sy = LastStrippedHeadYaw();
         h = 2.0f * atan2f(sy.y, sy.w) * 57.2957795f;   // OpenXR yaw about +Y, degrees
@@ -23322,7 +23350,13 @@ void __fastcall Hook(void* self, float dt, char reset)
             h = -h;
         }
         cutscene::Before(a1, h, sy);   // INV-620 (c): the snap at a cutscene's start, the body turn at its end - before the fold
-        follow::Before(a1, h, dt, grips);
+        // Use the right axis near vertical for steering and the body only.
+        // Keep the original strip, neck pivot and view pose exactly paired.
+        const auto residual = LastReportedHead();
+        const float q[4] = {residual.x, residual.y, residual.z, residual.w};
+        bodyHead = ComfortBodyFollowsHead && !cutscene::g_s.active
+            ? physical::BodyHeading(h, HeadYawDecoupleFlipLatched(), q, physical::tuning.downDeg) : h;
+        follow::Before(a1, bodyHead, dt, grips);
     }
     g_inChase = true;
     g_true(self, dt, reset);
@@ -23341,8 +23375,11 @@ void __fastcall Hook(void* self, float dt, char reset)
     }
     lookspring::After(a1, cutscene::g_vt);   // the buggy's look spring skipped (VehicleController only) - before D2 re-adds the head
     // D2: the camera-only part of the head yaw - all of h with comfort_body_follows_head off, h - folded with it on.
-    const float hold = ComfortYaw(a1, h, *cam + follow::g_addend, dt, reset != 0);
-    const float add = follow::g_addend + hold;
+    const float hold = ComfortYaw(a1, bodyHead, *cam + follow::g_addend, dt, reset != 0);
+    // Never fold the residual into the game, including on a forced-turn
+    // handback. D2 and the compositor both get the full physical view.
+    const float viewHead = headfollow::Wrap180(follow::g_addend + headfollow::Wrap180(h - bodyHead));
+    const float add = viewHead + hold;
     const float before = *cam;
     *cam = before + add;
     g_added = add;
@@ -23350,7 +23387,7 @@ void __fastcall Hook(void* self, float dt, char reset)
     ++g_writes;
     if (CamHookRendPoseWanted()) {   // [RENDPOSE] R1: what this update put into the camera look, and the head yaw it came from
         const float syq[4] = { sy.x, sy.y, sy.z, sy.w };
-        CamHookRendPosePush(*cam, follow::g_addend, syq);   // h = the HEAD part only (its vehicle pick pairs it with the head)
+        CamHookRendPosePush(*cam, viewHead, syq);   // h = the HEAD part only (its vehicle pick pairs it with the head)
     }
 
     if (!DiagCamYaw) {
@@ -23935,6 +23972,17 @@ volatile LONG g_bfHeldByRoot     = 0;
 float HeadFollowFoldedDeg()
 {
     return HeadFollowFoldedForSolve(nullptr);
+}
+
+bool ComfortHolsterHeading(bool armed, bool placing, float& radians)
+{
+    const auto tagged = static_cast<unsigned long long>(InterlockedCompareExchange64(&camyaw::follow::g_sharedTurn, 0, 0));
+    const DWORD age = GetTickCount() - static_cast<DWORD>(tagged >> 32);
+    const unsigned bits = static_cast<unsigned>(tagged);
+    float engineDeg;
+    memcpy(&engineDeg, &bits, sizeof(bits));
+    return physical::SharedFacing(physical::tuning, armed, placing, tagged && age <= 100,
+                                  engineDeg, HeadYawDecoupleFlipLatched(), radians);
 }
 
 // cinlook.cpp (INV-620 (a)): D2's addend now in +4460, the object it was added to, and whether D2's own chase is running (the addend is
@@ -34125,6 +34173,7 @@ void BodyWritersInstall()
 
 // camhook.cpp (dlvr scope): the ENGINE camera's world position, stored on the camera copy - the hand-twist view hold's self-check.
 extern volatile float g_viewPos[3];
+extern volatile uintptr_t g_viewAnchorObj;
 
 // ===== [EYEPOINT] - THE VIEW AT THE FACE's EYES (docs/SPEC-EYE-FORWARD-2026-10-02.md) =====
 // gamedll +C75380 (PlayerVis slot 371, lp2_gamedll_out.txt): GetElementWorldPos(eye bone) -> IControlObject::PointWorldToLocal
@@ -34548,6 +34597,59 @@ bool ComfortReadSpine(uintptr_t vis, float out[3])
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Game thread, once after the final weapon writes. The renderer can
+// still be showing the preceding update.
+namespace playertail {
+void MotionTraceTick()
+{
+    static ULONGLONG started = 0;
+    static bool finished = false;
+    if (!physical::tuning.motionTrace) { started = 0; finished = false; return; }
+    if (finished || !g_viewAnchorObj || uipin::GamePausedForMenu()) { return; }
+    const auto model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
+    XrPosef pose{};
+    float root[12], chest[12];
+    if (!model || !GetHeadPose(pose) || E6(0) < 0 || E6(6) < 0 ||
+        !ReadAccessorMtx(g_getWorld, model, E6(0), root) ||
+        !ReadAccessorMtx(g_getWorld, model, E6(6), chest)) { return; }
+    const auto now = GetTickCount64();
+    if (!started) {
+        started = now;
+        LOG("[MOTION09] start | positions in metres | head XR | root world | camera, chest and placed item slots "
+            "relative to root in world axes | camera is last render sample | item mask 1=slot0 2=slot1");
+    }
+    if (now - started >= 30000) {
+        LOG("[MOTION09] end | toggle off/on to record another 30 seconds");
+        finished = true;
+        return;
+    }
+    const auto q = pose.orientation;
+    const float raw = atan2f(2*(q.w*q.y+q.x*q.z), 1-2*(q.x*q.x+q.y*q.y))*57.2957795f;
+    const float pitch = asinf(physical::Limit(2*(q.w*q.x-q.y*q.z), -1, 1))*57.2957795f;
+    float target = HeadFollowFoldedDeg();
+    if (HeadYawDecoupleFlipLatched()) { target = -target; }
+    float cam[3], torso[3], item[2][3]{};
+    for (int i=0; i<3; ++i) {
+        const float base = root[4*i+3];
+        cam[i] = g_viewPos[i] - base;
+        torso[i] = chest[4*i+3] - base;
+        for (int h=0; h<2; ++h) {
+            if (g_motionItems.valid & (1u<<h)) { item[h][i] = g_motionItems.xyz[h][i] - base; }
+        }
+    }
+    int melee = -99;
+    if (!SwingPrimaryMeleeState(&melee)) { melee = -99; }
+    const float chestYaw = atan2f(chest[1], chest[9]) * 57.2957795f;
+    LOG("[MOTION09] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+        "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
+        "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f",
+        camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
+        camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
+        root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
+        g_motionItems.valid, item[0][0], item[0][1], item[0][2], item[1][0], item[1][1], item[1][2]);
+}
+} // namespace playertail
+
 void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float eye[3], float d[3], float d1[3])
 {
     static physical::GroundFilter state;
@@ -34555,12 +34657,13 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         ULONGLONG start = 0;
         unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0, resumes = 0;
         float maxIdle = 0, maxMove = 0, maxStep = 0, maxStride = 0;
-        unsigned left = 0, right = 0, reverse = 0;
+        unsigned left = 0, right = 0, reverse = 0, forward = 0, bridges = 0;
     } w;
     static const char* lastStop = nullptr;
     static float previousPoint[3]{};
     static bool havePoint = false;
-    const auto cfg = physical::tuning;
+    auto cfg = physical::tuning;
+    if (RoomscaleEnable && !ComfortBodyLock) { cfg.eyeAnchor = false; }
     const ULONGLONG now = GetTickCount64();
     if (!w.start) { w.start = now; }
     if (now - w.start >= 5000) {
@@ -34568,8 +34671,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             "max correction idle %.2f mm moving %.2f mm | skipped %u resumed %u max corrected animation step %.2f mm",
             cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway, w.calls, w.idle, w.moving, w.seeds, w.repeats,
             w.maxIdle * 1000.0f, w.maxMove * 1000.0f, w.calls - w.idle - w.moving, w.resumes, w.maxStep * 1000.0f);
-        LOG("boneblend: [STRAFE] valid writes left %u right %u reverse %u | smoothing %d peak %.2f mm",
-            w.left, w.right, w.reverse, cfg.strafePct, w.maxStride * 1000.0f);
+        LOG("boneblend: [STRAFE] valid writes left %u right %u reverse %u forward %u | smoothing %d forward %d "
+            "peak %.2f mm | direct anchor %d bridged ticks %u limit %d ms",
+            w.left, w.right, w.reverse, w.forward, cfg.strafePct, cfg.forwardPct, w.maxStride * 1000.0f,
+            cfg.eyeAnchor && cfg.lockAnimation ? 1 : 0, w.bridges, cfg.gapMs);
         w = {};
         w.start = now;
     }
@@ -34611,11 +34716,26 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     if (!HtvOwner(a1, s.player)) { skip("owner-read", true); return; }
     if (s.player != camyaw::follow::g_htvObj) { skip("owner-changed"); return; }
     if (!ComfortReadSpine(s.vis, s.spine)) { skip("spine-read", true); return; }
-    const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root);
+    const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root, s.uncertainWalk);
     if (issue.reason) { skip(issue.reason, issue.transient); return; }
+    if (s.uncertainWalk && (playertail::itemrel::g_rhJumpType != 0 ||
+            playertail::itemrel::RhDefOn() || playertail::itemrel::RhReactOn() || !state.canBridge(s, cfg))) {
+        skip("walk-state-0x2", true);
+        return;
+    }
     float rotation[9]{}, local[3]{}, world[3]{};
     headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
-    if (cfg.lockAnimation) {
+    if (cfg.lockAnimation && cfg.eyeAnchor) {
+        // C75380 has just written the current local eye. Replace only its
+        // non-tracked component. This works even when eye bones change
+        // during an equip or an attack. The neck arc (d2) stays outside.
+        float base[3], head[3], face[3];
+        if (!HtvReadBase(a1, base) || HtvReadHead(head) != 0 || !HtvV2L(s.player, d1, face)) {
+            skip("anchor-read", true);
+            return;
+        }
+        physical::EyeAnchorPoint(base, head, face, twist, rotation, s.point);
+    } else if (cfg.lockAnimation) {
         // HtvCompute returns early at zero gap, including straight runs.
         // Otherwise reuse its exact sample of eye - HSPINE1 + d1.
         if (!twistApplied) {
@@ -34628,7 +34748,7 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     }
     const bool repeat = state.last.player == s.player && state.last.tick == s.tick;
     const auto correction = state.update(s, cfg);
-    if (!state.last.player) { stopped(); return; }
+    if (!state.last.player || state.paused) { stopped(); return; }
     // Put the residual back in the current yaw frame and use V2L transpose
     // to convert to world space. Steps are already in world vertical metres.
     headfollow::Mat3MulVecHt(rotation, correction.local, local);
@@ -34666,6 +34786,8 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     float& peak = s.moving ? w.maxMove : w.maxIdle;
     const float distance = VecLen(world[0], world[1], world[2]);
     if (distance > peak) { peak = distance; }
+    if (state.bridging && !repeat) { ++w.bridges; }
+    if (s.travel == physical::Travel::Forward) { ++w.forward; }
     if (s.travel == physical::Travel::Left) { ++w.left; }
     if (s.travel == physical::Travel::Right) { ++w.right; }
     if (s.travel == physical::Travel::Reverse) { ++w.reverse; }

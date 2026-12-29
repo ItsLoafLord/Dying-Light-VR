@@ -39,7 +39,7 @@ internal sealed class BuildWindow : Form
     internal BuildWindow(Installer program)
     {
         installer = program;
-        Text = "Dying Light VR   /   Build 08";
+        Text = "Dying Light VR   /   Build 09";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
@@ -53,17 +53,17 @@ internal sealed class BuildWindow : Form
 
         Section("First time on this PC", 16);
         Row("Set up 1.2.7", "Download and verify the official files, then open the launcher. Choose Install.", 49, Prepare);
-        Section("Already have 1.2.7 or Builds 01 to 07", 111);
-        movementDefaults.Text = "Use Build 08 movement defaults";
+        Section("Already have 1.2.7 or Builds 01 to 08", 111);
+        movementDefaults.Text = "Use Build 09 movement defaults";
         movementDefaults.Bounds = new Rectangle(22, 140, 540, 26);
         actions.Controls.Add(movementDefaults);
         actions.Controls.Add(new Label {
-            Text = "Reset angles, timing and stick assist. Enable Body Lock at 0 cm and strafe smoothing. Disable forced camera turns.",
+            Text = "Reset movement and camera settings. Enable Body Lock at 0 cm, weapon follow and camera lock. Keep your crouch angle.",
             Bounds = new Rectangle(42, 168, 527, 44)
         });
-        Row("Apply Build 08", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 212,
+        Row("Apply Build 09", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 212,
             delegate { Change(false); });
-        Row("Open launcher", "Choose Launch in VR or Launch Flat. Skip Repair and Update to keep Build 08.", 268,
+        Row("Open launcher", "Choose Launch in VR or Launch Flat. Skip Repair and Update to keep Build 09.", 268,
             delegate { try { installer.OpenLauncher(); } catch (Exception ex) { ShowError(ex); } });
         Section("Rollback", 331);
         Row("Restore 1.2.7", "Restore the files, settings and controls saved before the first patch.", 363,
@@ -72,7 +72,7 @@ internal sealed class BuildWindow : Form
         status.Padding = new Padding(22, 5, 22, 5);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.BackColor = Color.FromArgb(232, 240, 248);
-        status.Text = "For VR, run the official 1.2.7 version once before applying Build 08. A friend playing on a monitor only needs 1.2.7 and Launch Flat.";
+        status.Text = "For VR, run the official 1.2.7 version once before applying Build 09. A friend playing on a monitor only needs 1.2.7 and Launch Flat.";
         Controls.Add(status);
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
@@ -99,7 +99,7 @@ internal sealed class BuildWindow : Form
             var progress = new Progress<string>(text => status.Text = text);
             await Task.Run(() => installer.Prepare(((IProgress<string>)progress).Report));
             installer.OpenLauncher();
-            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 08 here.";
+            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 09 here.";
         }
         catch (Exception ex) { ShowError(ex); }
         finally { Working(false); }
@@ -156,7 +156,7 @@ internal sealed class BuildWindow : Form
             return 0;
         }
         catch (Exception ex) {
-            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 08", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 09", MessageBoxButtons.OK, MessageBoxIcon.Error);
             else Console.Error.WriteLine(ex.Message);
             return 1;
         }

@@ -8,6 +8,7 @@
 #include "calibscreen.h"   // CalibPosture - [BODYCAP]'s p section (read only, trace 20261120_1044)
 #include "controllers.h"
 #include "headpose.h"
+#include "boneblend.h"   // HeldItemNow, either weapon slot
 #include "holster_logic.h"
 #include "holster_flip.h"      // the sides swapped while a gun is wielded LEFT (F5b stage 3, trace 20261212_1240)
 #include "pivotfit_logic.h"   // the learned pivot (plan 2026-11-20-holster-pivot-posture-rings Task 4)
@@ -766,8 +767,15 @@ void BodyFrameUpdate()
         }
     }
     const bool wasFollowing = b.facing.following;
-    b.lastWhy = holster::FacingStepV2(b.facing, neck, l, r, lOk, rOk, headYaw, headPitch, zoneFreeze, g_placing != 0, squeezed, now,
-                                      dt, b.posture.standing);
+    const bool armed = HeldItemNow(0, nullptr, 0) || HeldItemNow(1, nullptr, 0);
+    float applied = 0;
+    if (ComfortHolsterHeading(armed, g_placing != 0, applied)) {
+        holster::FollowApplied(b.facing, applied, now);
+        b.lastWhy = holster::FacingWhy::Drift;
+    } else {
+        b.lastWhy = holster::FacingStepV2(b.facing, neck, l, r, lOk, rOk, headYaw, headPitch, zoneFreeze, g_placing != 0, squeezed, now,
+                                         dt, b.posture.standing);
+    }
     if (b.facing.following && !wasFollowing) {
         const bool byHands = b.facing.lastConfirmed;
         if (!byHands) { ++b.heldFollows; }

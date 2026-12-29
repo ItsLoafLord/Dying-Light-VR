@@ -53,7 +53,7 @@ static void lateral(int hz)
             CHECK(repeat.offsetX == d.offsetX && repeat.offsetZ == d.offsetZ);
             CHECK(closeEnough(sideways ? d.offsetZ : d.offsetX,0));
             if (i<hz || i>=hz+2) {
-                CHECK(closeEnough(sideways ? d.offsetX : d.offsetZ, direction == Travel::Forward ? 0 : -noise));
+                CHECK(closeEnough(sideways ? d.offsetX : d.offsetZ, -noise));
             }
         }
         ++s.tick;
@@ -61,11 +61,12 @@ static void lateral(int hz)
         const auto cap = filter.update(s,cfg);
         CHECK(std::hypot(cap.offsetX,cap.offsetZ) <= 0.00601f);
         ++s.tick;
-        cfg.strafePct=0;
+        if (direction == Travel::Forward) { cfg.forwardPct=0; }
+        else { cfg.strafePct=0; }
         const auto off=filter.update(s,cfg);
         CHECK(off.offsetX==0 && off.offsetZ==0);
         ++s.tick;
-        cfg.strafePct=100;
+        cfg.forwardPct=cfg.strafePct=100;
         s.travel=Travel::Idle; s.moving=false;
         const auto stop=filter.update(s,cfg);
         CHECK(stop.offsetX==0 && stop.offsetZ==0);
@@ -337,5 +338,5 @@ int main()
     const int rates[] = { 60, 72, 80, 90, 120, 144 };
     for (const int hz : rates) { lateral(hz); ground(1.0f / hz); animation_lock(hz); continuity(hz); }
     yaw();
-    std::puts("Build 08 camera lock, recovery, dual camera writes, 60-144 Hz, motion and yaw tests passed");
+    std::puts("Build 09 camera lock, recovery, dual camera writes, 60-144 Hz, motion and yaw tests passed");
 }

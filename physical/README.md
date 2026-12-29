@@ -1,31 +1,33 @@
-# Dying Light VR 1.2.7 · Build 08
+# Dying Light VR 1.2.7 · Build 09
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 08 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 09 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 08
+## New in Build 09
 
-- Turn past the standing deadzone to bring your character all the way around without touching the stick. The mod suspends idle pose sampling during turns.
-- **Four-direction stick assist** uses the former Straight ahead slider for left, right, forward and reverse. It preserves stick speed and full diagonals.
-- **Strafe and reverse smoothing** reduces small, rapid changes in horizontal camera travel. Set it to 0% to compare.
-- The defaults are 5° for standing, walking, sprinting and movement direction, 60 ms for all three follow times, 15° stick assist and 100% strafe smoothing. Body Lock starts on with 0 cm lean. Forced camera turns start off.
+- **Unified body heading** aligns holsters with the body while empty-handed. **Weapon body follow** does the same with either item slot occupied. Extend the weapon arm or support a weapon with the other hand without waiting for both hands to confirm a turn. Switching either option off restores the original holster estimate for that condition.
+- **Look-down stabilization** starts at 55° below level. As you look down, the mod uses the headset’s right axis to stabilize body and travel direction. The full headset rotation still reaches your view. Use 0° to compare.
+- **Independent eye position** subtracts the animated portion of each camera write while retaining the current headset position and neck arc. It uses **Camera animation lock**. With Body Lock off and Roomscale walking on, the earlier camera lock remains active to preserve physical steps.
+- **Camera lock continuity** keeps correcting current poses through short walk-state changes on level ground. It requires valid player, walk, camera and position data. The default window is 80 ms. Zero restores the earlier pause behavior.
+- **Forward smoothing** uses the same small correction as sideways and reverse travel. Both sliders start at 100%.
+- **Record movement diagnostics** is off by default. Turn it on in gameplay to collect a 30-second sample for troubleshooting.
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build08.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build09.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 07 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 08** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 08** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 08**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 08 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 09** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 09** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 09**. If already on 1.2.7, use Launch Flat directly. |
 
-**Upgrading from Build 07?** Check **Use Build 08 movement defaults** before **Apply Build 08** to apply all the defaults above. Leave it unchecked to keep your existing settings, including the angle previously used for Straight ahead. Both choices preserve the crouching angle, camera animation lock, stabilization, bob and sway. You can reapply the defaults later.
+**Upgrading from Build 08?** Leave **Use Build 09 movement defaults** unchecked to keep saved values. New options already use the defaults in the table below. Checking it resets standing, walking, sprinting and direction settings, Body Lock and its lean limit, stick assist, smoothing, animation lock, stabilization, bob, sway, forced turns and the new options. It keeps your crouch angle and stair setting.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 08. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 09. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 07 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 08 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -43,11 +45,11 @@ The grab lock is automatic and independent of **Body Lock**, which controls phys
 
 ## Camera animation lock
 
-In **VR Comfort**, turn **Camera animation lock** on and set **Camera stabilization** to **100%**, **Head bob retained** to **0%** and **Sway retained** to **0%**. These are the defaults. Upgrading keeps any percentages you saved.
+In **VR Comfort**, turn **Camera animation lock** on and set **Camera stabilization** to **100%**, **Head bob retained** to **0%** and **Sway retained** to **0%**. These are the defaults. The optional installer profile resets these percentages.
 
 The lock holds the game's spine and eye offsets steady across standing, walking, sprinting and stopping on level ground. It applies the same correction to the hand anchor. It leaves your tracked head motion, physical turns and actual travel through the game intact. A missed sample can keep the reference for up to 160 ms. The game keeps control while reads are unavailable. On a valid return, the correction eases back over 100 ms. A change of player, physics body or posture, a large position jump, climbing or a long interruption clears the reference. The correction is capped at 25 cm. It does not freeze movement on stairs, in scripted scenes or during parkour.
 
-With animation lock active, **Strafe and reverse smoothing** acts on the horizontal walk origin. It applies up to 6 mm of correction to the view and hand anchor. It leaves the player's path and tracked pose unchanged. Camera stabilization scales this correction. Compare 100% and 0% on level ground while moving left, right and backward past a doorframe.
+With animation lock active, **Forward smoothing** and **Strafe and reverse smoothing** act on the horizontal walk origin. Each applies up to 6 mm of correction to the view and hand anchor. Each leaves the player's path and tracked pose unchanged. Camera stabilization scales this correction. Compare 100% and 0% on level ground while moving left, right and backward past a doorframe.
 
 In the log, `[BODYTURN]` compares changes in commanded body heading and model orientation. `[STRAFE]` reports valid writes by direction and peak horizontal correction. For camera interruptions, direction 0 means idle or unavailable, 1 forward, 2 left, 3 right and 4 reverse.
 
@@ -81,6 +83,13 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Movement direction deadzone | 5° | 0–30° |
 | Four-direction stick assist | 15° | 0–20° |
 | Strafe and reverse smoothing | 100% | 0–100% |
+| Forward smoothing | 100% | 0–100% |
+| Unified body heading | On | On or off |
+| Weapon body follow | On | On or off |
+| Look-down stabilization | 55° | 0–75° |
+| Independent eye position | On | On or off |
+| Camera lock continuity | 80 ms | 0–150 ms |
+| Record movement diagnostics | Off | On or off |
 | Camera animation lock | On | On or off |
 | Camera stabilization | 100% | 0–100% |
 | Head bob retained | 0% | 0–100% |
@@ -93,6 +102,10 @@ Your head controls the view. Cross the walking or sprinting angle to turn your b
 With the lock off, stabilization reduces short spine oscillations. With either setting, stabilization also eases small stair impulses when **Smooth stairs** is on. Zero strength bypasses both filters and the yaw hold. At full strength, enable **Allow forced camera turns** to compare native traversal turns. The hold covers recognized gameplay events such as a wall kick, zipline or stagger on the normal camera path. Vehicles, scripted cameras, dialogues, and cutscenes keep their own behavior. For cinematics, use the existing **Cutscenes on a screen** option.
 
 ## First check
+
+Stand still and turn 90° with empty hands. Repeat with a pipe out, then while looking down, swinging and holding a two-handed weapon. Check the belt, torso and feet. Try the same turn while grabbing a fixed object, then after letting go.
+
+To collect a sample, turn on **Record movement diagnostics** after loading. Reproduce the issue and collect logs before launching again. Toggle the setting off and on for another capture. The local log records [MOTION09] once per player update for up to 30 seconds. Head position is in tracking space. The root is in world space. Camera, chest and held item positions are relative to the root in world axes. The camera comes from the latest render sample and may be one update behind. The item mask indicates which placements succeeded. A zero mask means no placement was recorded that tick. Logging adds work, so leave it off outside a test.
 
 Stand still and compare a 4° glance with a 15° turn at the default settings. Grab a ledge before the body finishes turning. Look over each shoulder, add the second hand, then release one hand at a time. Check that head tracking stays free and the body starts to follow only after release. Repeat on a pipe and try a two-handed weapon to check normal turning. The log records grip transitions under `[GRABTURN]` in `dlvr_ovr2xr.log`.
 

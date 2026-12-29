@@ -124,6 +124,21 @@ struct Facing {
     double farSince = -1.0;
     bool   lastLongHeld = false;
 };
+// Follow the same applied yaw used by the arm solve. Preserve steady-time
+// calibration, clear delayed hand votes when switching tracking modes.
+inline void FollowApplied(Facing& f, float yaw, double now)
+{
+    if (!f.have || std::fabs(WrapPi(yaw - f.steadyRef)) > kSteadyR) {
+        f.steadyRef = yaw;
+        f.steadySince = now;
+    }
+    f.yaw = yaw;
+    f.have = true;
+    f.following = f.snapOk = f.lastConfirmed = f.lastLongHeld = false;
+    f.restSince = f.farSince = f.outsideSince = f.prevAtS = -1.0;
+    f.speedL = f.speedR = 1e9f;
+}
+
 // Rest = squared up to the hand line; Drift = toward the head; Frozen = held for a hand in a zone / a placement; Limit = pulled
 // to within kFacingClampR of the head this step.
 enum class FacingWhy { Rest, Drift, Frozen, Limit };

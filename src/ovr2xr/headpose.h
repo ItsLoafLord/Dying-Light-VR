@@ -55,6 +55,8 @@ const XrVector3f& LastReportedHeadPos();
 // yaw plus the torso gap; without a torso reading it is the folded head yaw, as before. One interlocked read - safe from
 // ovr_GetTrackingState's job workers.
 float HeadFollowFoldedDeg();
+// Fresh, applied heading in the same XR space as the hands and holsters.
+bool ComfortHolsterHeading(bool armed, bool placing, float& radians);
 
 // The yaw-only rotation (OpenXR, about +Y) that C1 removed from that same report.
 // Identity when the decouple is not active. Written at the same instant as

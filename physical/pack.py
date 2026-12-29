@@ -69,6 +69,20 @@ motion = [
      "Steady forward, backward, left and right stick input on foot. Diagonals and speed are preserved. Zero disables assistance."),
     ('comfort_strafe_pct', 'int', 100, 0, 100, 'Strafe and reverse smoothing (%)',
      "Reduce small horizontal jolts during sideways and backward travel with Camera animation lock on. Zero disables it. Head tracking stays direct."),
+    ('comfort_shared_heading', 'bool', 1, 0, 1, 'Unified body heading',
+     "With empty hands, turn the holsters with your body. Off uses the original hand and head estimate. Manual holster placement stays available."),
+    ('comfort_armed_heading', 'bool', 1, 0, 1, 'Weapon body follow',
+     "With an item held, keep holsters aligned to the body even when reaching, aiming or swinging. Off uses the original holster rules. Fixed grabs still lock your facing."),
+    ('comfort_down_deg', 'int', 55, 0, 75, 'Look-down stabilization (degrees)',
+     "Start stabilizing body and travel heading at this downward angle. Lower values start sooner. Zero disables stabilization. Your view stays fully tracked."),
+    ('comfort_eye_anchor', 'bool', 1, 0, 1, 'Independent eye position',
+     "With Camera animation lock, remove animation directly from the camera base while keeping tracked head motion. Physical Roomscale walking uses the earlier lock."),
+    ('comfort_camera_gap_ms', 'int', 80, 0, 150, 'Camera lock continuity (ms)',
+     "Keep animation lock through brief walk-state changes on level ground. Zero restores the earlier pause behavior. Jumps and climbs keep their own motion."),
+    ('comfort_forward_pct', 'int', 100, 0, 100, 'Forward smoothing (%)',
+     "Reduce small horizontal jolts while moving forward with Camera animation lock on. Zero disables this correction. Stick speed and head tracking stay direct."),
+    ('comfort_motion_trace', 'bool', 0, 0, 1, 'Record movement diagnostics',
+     "Record up to 30 seconds of head, camera, torso and held item motion in the local mod log. Switch off and on to record again. Leave off for normal play."),
     ('comfort_animation_lock', 'bool', 1, 0, 1, 'Camera animation lock',
      "Hold the camera steady while standing, walking and sprinting. Use 100% stabilization with 0% bob and sway for full lock. Off uses Build 04 smoothing."),
     ('comfort_stabilize_pct', 'int', 100, 0, 100, 'Camera stabilization (%)',
@@ -105,7 +119,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build08.exe', out)
+shutil.copy2('Build09.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -117,7 +131,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='08', upstream=pins,
+manifest = dict(build='09', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -126,6 +140,7 @@ manifest = dict(build='08', upstream=pins,
                 build05='5669535f07f21ed74e412359c7fa21dbaab7027a33d58df51094c0e2c7eda2c9',
                 build06='60e75fdb068c8f0ea82841a6ed725cb02786c42d457c939c1f6f3cab6fdcaa0c',
                 build07='e619be1ee1751e132326c6a1841e658df45301cece1759600b9ea61c02958294',
+                build08='d085c88e6dd7c68d1bce8e60c65df1c2f9d995504afd38601b749dcc48fe6644',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

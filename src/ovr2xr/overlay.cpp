@@ -2538,7 +2538,7 @@ void DrawComfortTab()
     char nodeId[16];
     _snprintf_s(nodeId, sizeof(nodeId), _TRUNCATE, "tab%d", static_cast<int>(Tab::Comfort));
     // 2026-11-13: the ui_ keys are the HUD tab's now (TabForSetting files them as Tab::Hud) - the "UI Master Control" node is gone.
-    ImGui::TextWrapped("Turn physically. Movement direction sets how far you can glance without steering. Straight ahead filters stick input.");
+    ImGui::TextWrapped("Turn physically. Movement direction sets how far you can glance without steering. Weapon body follow keeps holsters aligned while armed.");
     const int drawn = DrawLiveThenSettled(nodeId, true, [&](const Setting& st) {
         if (dlvr::ComfortBodyLock && strcmp(st.key, "roomscale_enable") == 0) { return false; }
         if (!dlvr::ComfortBodyLock && strcmp(st.key, "comfort_body_lock_lean_cm") == 0) { return false; }

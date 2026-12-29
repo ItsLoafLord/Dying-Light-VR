@@ -668,7 +668,7 @@ bool RoomscaleOnFoot(int group) { return (group >= 0 && group <= 6) || group == 
 
 // A read-only sample of the local walk body. Avoid a stale probe, including
 // when the player has switched roomscale off in the menu.
-GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3])
+GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3], bool& uncertain)
 {
     uintptr_t player = 0;
     int group = -1;
@@ -684,7 +684,9 @@ GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& b
     if (!RdB(full + 0x2B1, &disabled)) { return {"physics-read", true}; }
     if (disabled) { return {"physics-disabled"}; }
     if (!RdW(full + 0x9C0, &state)) { return {"walk-state-read", true}; }
-    if (state & 2u) { return {"walk-state-0x2", true}; }
+    // Read the live position even on this bit. The camera can bridge a
+    // short, level interruption. Physics and movement rules are unchanged.
+    uncertain = (state & 2u) != 0;
     if (!CallWorldPos(reinterpret_cast<void*>(player + 0x18), world)) { return {"position-read", true}; }
     return {};
 }

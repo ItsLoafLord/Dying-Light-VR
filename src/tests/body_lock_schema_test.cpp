@@ -38,6 +38,24 @@ int main(int argc, char** argv)
         cfg = ApplyEdits(cfg, rows, {{direction->key, std::to_string(i)}});
         CHECK(CurrentValue(*direction, cfg) == std::to_string(i) && CurrentValue(*straight, cfg) == "15");
     }
+    struct Control { const char* key; const char* value; int high; };
+    const Control controls[] = {
+        {"comfort_shared_heading","1",1}, {"comfort_armed_heading","1",1},
+        {"comfort_down_deg","55",75}, {"comfort_eye_anchor","1",1},
+        {"comfort_camera_gap_ms","80",150}, {"comfort_forward_pct","100",100},
+        {"comfort_motion_trace","0",1}
+    };
+    for (const auto& c : controls) {
+        const auto* r = FindRow(rows, c.key);
+        CHECK(r && r->tab=="comfort" && r->section=="main" && !r->locked && !r->restart);
+        CHECK(r->type == (c.high == 1 ? "bool" : "int"));
+        CHECK(Visible(*r, cfg, rows) && CurrentValue(*r,cfg)==c.value);
+        if (c.high > 1) { CHECK(r->lo == 0 && r->hi == c.high); }
+        cfg = ApplyEdits(cfg, rows, {{c.key,std::to_string(c.high)}});
+        CHECK(CurrentValue(*r,cfg)==std::to_string(c.high));
+        cfg = ApplyEdits(cfg, rows, {{c.key,"0"}});
+        CHECK(CurrentValue(*r,cfg)=="0");
+    }
     const auto* strafe = FindRow(rows, "comfort_strafe_pct");
     CHECK(strafe && strafe->tab == "comfort" && !strafe->locked && !strafe->restart);
     CHECK(strafe->lo == 0 && strafe->hi == 100 && CurrentValue(*strafe, cfg) == "100");
@@ -79,5 +97,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*lean, cfg) == "0");
     CHECK(Visible(*rate, cfg, rows) && CurrentValue(*rate, cfg) == "0" && CurrentValue(*stand, cfg) == "12");
     CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*straight, cfg) == "15");
-    std::cout << "Build 08 defaults, independent movement angle, follow rates, Body Lock, camera lock and saved zeros passed.\n";
+    std::cout << "Build 09 defaults, independent movement angle, follow rates, Body Lock, camera lock and saved zeros passed.\n";
 }

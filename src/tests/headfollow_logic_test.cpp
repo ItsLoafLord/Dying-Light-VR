@@ -147,7 +147,7 @@ static void standing_rate_and_grabs()
             CHECK(grab.update(s, 8, 12, dt, false, true).addToFields == 12 && !grab.catchingUp);
         }
     }
-    std::puts("Build 08 standing deadzone, follow rate and fixed-grip checks complete");
+    std::puts("Build 09 standing deadzone, follow rate and fixed-grip checks complete");
 }
 
 static void folding_moves_body_not_camera()

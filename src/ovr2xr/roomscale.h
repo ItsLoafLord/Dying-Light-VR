@@ -30,7 +30,7 @@ struct GroundIssue {
     const char* reason = nullptr;
     bool transient = false;
 };
-GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3]);
+GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3], bool& uncertain);
 
 // Render thread (ovr2xr.cpp BeginFrameIfNeeded).
 bool RoomscaleLive();                          // the pre-step detour is installed and the player's walk body is known
