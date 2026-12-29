@@ -32,6 +32,7 @@ void LidHandPoll(bool vrGrip, bool leftOwned, bool rightOwned, bool& withholdL1,
 // was, at the last game tick, in a published lid's edge zone or an item's zone, or owns a lid / an item. LootYieldAt asks it for both
 // hips. lid_by_hand=0 / not ready -> false. COST: one interlocked read.
 bool LidHandHandInZone(int side);
+bool LidHandFixedGrip();   // either hand owns a lid, a switch handle or a fuse in its socket
 
 // True while hand `side` (0 = RIGHT, 1 = LEFT) carries a lid container's item - from the take to the release (stowed, given back, or
 // forgotten). The VR swing's hit is withheld while the right hand carries (trace 20261120_1815, Jay: "a swing can't fire in the hand

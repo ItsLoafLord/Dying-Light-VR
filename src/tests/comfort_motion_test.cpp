@@ -191,7 +191,7 @@ static void yaw()
 
 int main()
 {
-    CHECK(tuning.walkMs == 80 && tuning.sprintMs == 60 && tuning.straightDeg == 8);
+    CHECK(tuning.standMs == 120 && tuning.walkMs == 80 && tuning.sprintMs == 60 && tuning.straightDeg == 8);
     CHECK(tuning.strength == 100 && !tuning.allowRotation && tuning.stairs && !tuning.bob && !tuning.sway);
     stick();
     const int rates[] = { 60, 72, 80, 90, 120, 144 };

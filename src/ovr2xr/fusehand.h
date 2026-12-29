@@ -17,6 +17,7 @@ void FuseHandTick(const bool padOwned[2], const bool lidOwns[2]);
 // side 0 = right, 1 = left (lidhand's sides). Holding = the hand owns a fuse (held or turning it in a socket). Busy = holding, or the
 // hand is within reach of a fuse it could take (the grip's bumper is withheld, the climb grab / hip holster yield - the lids' rules).
 bool FuseHandHolding(int side);
+bool FuseHandTurningSocket();   // actual grip on a seated object, excludes a carried fuse
 bool FuseHandBusy(int side);
 
 }  // namespace dlvr

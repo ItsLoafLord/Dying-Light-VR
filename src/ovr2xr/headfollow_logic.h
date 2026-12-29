@@ -49,15 +49,9 @@ inline Step Update(State& s, unsigned long long obj, float h, bool fold)
     return st;
 }
 
-// ===== PHYSICAL CLIMBING: the fold during a hold and after it (trace 20261128_1430 B1; Jay: "What's going to look the best. Not having
-// the arms break." -> "Yes, build all three"). RUN CL23: with the fold frozen through a hold, the release folded the whole head turn in
-// ONE update (132-145 deg) and both arms flipped. Here the fold moves toward a TARGET at a limited rate: during a hold the target is the
-// grab-time fold plus the head turn, capped, and only while the head is turned away from the wall (a mantle is only requested with the
-// head within 70 deg of the wall, and the game's start gates read the body frame - so there the body stays where it was at the grab);
-// after the hold the target is the head, reached at the same rate. The camera addend is always h - folded: the view never moves.
-constexpr float kClimbFoldCapDeg      = 60.0f;    // the most the body turns off its grab-time facing during a hold (starting value)
-constexpr float kClimbFoldRateDegPerS = 450.0f;   // the fold's speed in a hold and in the catch-up after it (starting value)
-constexpr float kClimbFacingDot       = 0.342f;   // cos 70 deg - mantle_logic's FacingWall test
+// Fixed-object grabs keep the physical head yaw in the camera. Bound the
+// release so a look back over the shoulder cannot snap both arms around.
+constexpr float kClimbFoldRateDegPerS = 450.0f;
 
 // Fold toward target, at most maxStep degrees this update (maxStep < 0: no limit). Same fields as Update.
 inline Step UpdateToward(State& s, unsigned long long obj, float h, float target, float maxStep)
@@ -76,25 +70,39 @@ inline Step UpdateToward(State& s, unsigned long long obj, float h, float target
     return st;
 }
 
-// The hold's fold target: the grab-time fold plus the head's turn from it, capped to +-capDeg.
-inline float ClimbFoldTarget(float ref, float h, float capDeg)
-{
-    float t = Wrap180(h - ref);
-    if (t > capDeg) { t = capDeg; }
-    if (t < -capDeg) { t = -capDeg; }
-    return Wrap180(ref + t);
-}
+struct FixedGrips {
+    unsigned climbMask = 0; // either hand, including handover and pending mantle
+    bool interaction = false;
+    bool native = false;
+    bool any() const { return climbMask != 0 || interaction || native; }
+};
 
-// How far the body may turn: 0 while the head faces the wall within 70 deg (headIntoWallDot >= cos 70), rising to 1 at 90 deg (dot 0)
-// and beyond. NaN (no wall direction known) = 0: the body stays as at the grab, as before this change.
-inline float ClimbAwayWeight(float headIntoWallDot)
-{
-    if (!std::isfinite(headIntoWallDot)) { return 0.0f; }
-    float w = (kClimbFacingDot - headIntoWallDot) / kClimbFacingDot;
-    if (w < 0.0f) { w = 0.0f; }
-    if (w > 1.0f) { w = 1.0f; }
-    return w;
-}
+struct GrabTurn {
+    unsigned long long obj = 0;
+    bool holding = false, catchingUp = false;
+
+    // Wait for a free look controller before returning. Losing ownership
+    // mid-release or changing which hand is attached must not unlock early.
+    Step update(State& s, unsigned long long player, float h, float dt, bool held, bool canFollow)
+    {
+        if (obj != player) { *this = {}; obj = player; }
+        if (held) {
+            holding = true;
+            catchingUp = false;
+        } else if (holding) {
+            holding = false;
+            catchingUp = true;
+        }
+        if (holding || !canFollow) { return Update(s, player, h, false); }
+        if (!catchingUp) { return Update(s, player, h, true); }
+        // Limit a stalled frame to 15 degrees. The camera carries the rest.
+        const float step = dt > 0 && dt < 0.25f ?
+            kClimbFoldRateDegPerS * (dt < 1.0f/30 ? dt : 1.0f/30) : 0.0f;
+        const auto result = UpdateToward(s, player, h, h, step);
+        if (std::fabs(result.addend) < 0.001f) { catchingUp = false; }
+        return result;
+    }
+};
 
 // ===== The arm solve's BODY-FACING yaw - docs/SPEC-BODY-FACING-YAW-2026-10-19.md =====
 // The solve's own yaw (bodyYaw) is the OpenXR->game MAPPING yaw; the body the engine turned sits `folded` degrees away from
@@ -426,6 +434,14 @@ inline float FollowRange(const FollowAngles& a, bool moving, bool sprint, bool c
 // Change the sign once, where the OpenXR heading enters the game yaw frame.
 inline float FacingGap(float gapXrDeg, bool flip) { return flip ? -gapXrDeg : gapXrDeg; }
 
+// Rebase only the look by the existing body-to-look gap at acquisition.
+// This prevents the game's facing spring from completing an unfinished turn.
+inline float GrabLookGap(float facing, float look)
+{
+    const float gap = Wrap180(facing - look);
+    return std::fabs(gap) <= kTorsoMaxGapDeg + 0.01f ? gap : 0.0f;
+}
+
 struct NeckHoldState {
     float              yaw  = 0.0f;   // the body's heading, degrees (OpenXR, LOCAL)
     float              lastH = 0.0f;  // the head yaw at the previous step
@@ -433,6 +449,16 @@ struct NeckHoldState {
     unsigned long long obj  = 0;
     bool               aligning = false;
 };
+
+// At the first free tick after a grip, start from the actual body yaw.
+// Use the rate-limited fold as the input until it catches the head.
+inline void SeedGrabRelease(NeckHoldState& neck, unsigned long long player, float bodyDeg, bool flip)
+{
+    neck = {};
+    neck.obj = player;
+    neck.have = true;
+    neck.lastH = neck.yaw = FacingGap(Wrap180(bodyDeg), flip);
+}
 
 struct NeckOut {
     float gapXrDeg = 0.0f;   // where the body faces relative to the head, + = left (OpenXR yaw)
@@ -455,13 +481,26 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
     }
     s.lastH = h;
     float gap = Wrap180(s.yaw - h);
-    if (!moving || rangeDeg <= 0.0f) {
+    if (!moving) {
+        // While standing the body follows only the excess beyond the cone.
+        // A returning glance cancels the pull immediately. Keep the existing
+        // 40 degree torso limit even at slow follow speeds.
         s.aligning = false;
         if (std::fabs(gap) > rangeDeg) {
-            gap = std::copysign(rangeDeg, gap);
+            const float edge = std::copysign(rangeDeg, gap);
+            const float d = std::isfinite(dt) && dt > 0.0f && dt < 0.25f ? dt : 0.0f;
+            const float decay = tauS > 0 && std::isfinite(tauS) ? std::exp(-d / tauS) : 0.0f;
+            gap = edge + (gap - edge) * decay;
+            if (std::fabs(gap - edge) <= kNeckSettleDeg) { gap = edge; }
+            if (std::fabs(gap) > kTorsoMaxGapDeg) { gap = std::copysign(kTorsoMaxGapDeg, gap); }
             s.yaw = Wrap180(h + gap);
             o.clamped = true;
         }
+    } else if (rangeDeg <= 0.0f) {
+        s.aligning = false;
+        o.clamped = gap != 0;
+        s.yaw = h;
+        gap = 0;
     } else {
         // Crossing the threshold is the only trigger, even on the first stride.
         if (std::fabs(gap) > rangeDeg) {

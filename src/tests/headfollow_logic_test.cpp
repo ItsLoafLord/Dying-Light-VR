@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace dlvr::headfollow;
 
@@ -58,21 +59,92 @@ static void climb_fold_toward_is_rate_limited_and_keeps_camera()
     CHECK(Near(st.addToFields, 5.0f));
 }
 
-// trace 20261128_1430 B1: the hold's target is capped; the away weight is 0 facing the wall, 1 from 90 deg, NaN -> 0.
-static void climb_fold_target_cap_and_away_weight()
+static void standing_rate_and_grabs()
 {
-    CHECK(Near(ClimbFoldTarget(10.0f, 40.0f, 60.0f), 40.0f));     // inside the cap: the head
-    CHECK(Near(ClimbFoldTarget(10.0f, 150.0f, 60.0f), 70.0f));    // capped at ref + 60
-    CHECK(Near(ClimbFoldTarget(10.0f, -100.0f, 60.0f), -50.0f));  // capped at ref - 60
-    CHECK(Near(ClimbFoldTarget(170.0f, -150.0f, 60.0f), -150.0f)); // across 180: +40 the short way, inside the cap = the head
-    CHECK(Near(ClimbFoldTarget(170.0f, -100.0f, 60.0f), -130.0f)); // across 180: +90 the short way, capped at +60
-    CHECK(Near(ClimbFoldTarget(10.0f, 150.0f, 0.0f), 10.0f));     // cap 0 = the grab-time body
-    CHECK(Near(ClimbAwayWeight(1.0f), 0.0f));                     // facing the wall
-    CHECK(Near(ClimbAwayWeight(0.342f), 0.0f));                   // 70 deg: still 0 (a mantle can be requested here)
-    CHECK(Near(ClimbAwayWeight(0.171f), 0.5f));                   // ~80 deg: half
-    CHECK(Near(ClimbAwayWeight(0.0f), 1.0f));                     // 90 deg: full
-    CHECK(Near(ClimbAwayWeight(-1.0f), 1.0f));                    // facing away
-    CHECK(Near(ClimbAwayWeight(std::nanf("")), 0.0f));            // no wall direction: as before
+    CHECK(Near(GrabLookGap(-176, 170), 14));
+    CHECK(Near(GrabLookGap(0, 41), 0));
+    CHECK(Near(GrabLookGap(NAN, 10), 0));
+    const int rates[] = { 60, 72, 80, 90, 120, 144 };
+    for (int hz : rates) {
+        const float dt = 1.0f / hz;
+        for (int sign : { -1, 1 }) {
+            NeckHoldState neck;
+            NeckHoldStep(neck, 1, 0, false, dt, 20, 0.12f);
+            for (int i = 0; i < hz; ++i) {
+                NeckHoldStep(neck, 1, sign*20.0f, false, dt, 20, 0.12f);
+                CHECK(Near(neck.yaw, 0));
+            }
+            const int count = hz / 5;
+            for (int i = 0; i < count; ++i) {
+                NeckHoldStep(neck, 1, sign*35.0f, false, dt, 20, 0.12f);
+            }
+            CHECK(Near(neck.yaw, sign*15.0f*(1 - std::exp(-count*dt/0.12f))));
+            const float held = neck.yaw;
+            NeckHoldStep(neck, 1, held + sign*10, false, dt, 20, 0.12f);
+            CHECK(Near(neck.yaw, held) && !neck.aligning);
+            NeckHoldStep(neck, 1, sign*35.0f, false, dt, 20, 0);
+            CHECK(Near(neck.yaw, sign*15.0f));
+            NeckHoldStep(neck, 1, sign*35.0f, false, dt, 0, 0.25f);
+            CHECK(sign*neck.yaw > 15 && sign*neck.yaw < 35);
+            NeckHoldStep(neck, 1, sign*35.0f, false, dt, 0, 0);
+            CHECK(Near(neck.yaw, sign*35.0f));
+            auto cap = NeckHoldStep(neck, 1, sign*90.0f, false, dt, 25, 0.25f);
+            CHECK(Near(std::fabs(cap.gapXrDeg), kTorsoMaxGapDeg));
+            CHECK(Near(NeckHoldStep(neck, 1, sign*90.0f, false, NAN, 0, 0.12f).gapXrDeg, cap.gapXrDeg));
+        }
+        for (int flip = 0; flip <= 1; ++flip) {
+            // Acquire during a standing turn. Look 170, facing 146.
+            // Rebasing the look consumes its gap without rotating the root.
+            State s{170.0f, 7};
+            GrabTurn grab;
+            const float body = 146;
+            s.folded = Wrap180(s.folded + GrabLookGap(body, s.folded));
+            CHECK(Near(s.folded, body));
+            const FixedGrips holds[] = { {1,false,false}, {3,false,false}, {2,false,false},
+                                         {0,false,true}, {0,true,false}, {1,true,false} };
+            for (auto g : holds) {
+                for (int i = 0; i < hz; ++i) {
+                    float h = Wrap180(170.0f + 175.0f * std::sin(i * 0.07f));
+                    auto st = grab.update(s, 7, h, dt, g.any(), !g.native);
+                    CHECK(grab.holding && !grab.catchingUp && st.addToFields == 0);
+                    CHECK(Near(s.folded, body) && Near(Wrap180(s.folded + st.addend - h), 0));
+                }
+            }
+            // A delayed return of controller ownership and a regrab must
+            // hold the current heading. Walk through the wrap on release.
+            const float h = Wrap180(body + 145);
+            CHECK(grab.update(s, 7, h, dt, false, false).addToFields == 0 && grab.catchingUp);
+            CHECK(grab.update(s, 7, h, NAN, false, true).addToFields == 0 && grab.catchingUp);
+            const float partial = grab.update(s, 7, h, dt, false, true).addToFields;
+            CHECK(partial > 0 && partial <= 450*dt + 0.0001f);
+            CHECK(grab.update(s, 7, h, dt, true, true).addToFields == 0 && !grab.catchingUp);
+            NeckHoldState neck;
+            SeedGrabRelease(neck, 7, s.folded, flip != 0);
+            for (int i = 0; i < 2*hz; ++i) {
+                const float previous = neck.yaw;
+                const auto st = grab.update(s, 7, h, dt, false, true);
+                CHECK(std::fabs(st.addToFields) <= 450*dt + 0.0001f);
+                CHECK(Near(Wrap180(s.folded + st.addend - h), 0));
+                const auto n = NeckHoldStep(neck, 7, FacingGap(s.folded, flip != 0), false, dt, 25, 0.12f);
+                CHECK(!n.reset && std::fabs(Wrap180(neck.yaw - previous)) <= 450*dt + 0.0001f);
+            }
+            CHECK(!grab.catchingUp && Near(s.folded, h));
+            CHECK(Near(Wrap180(FacingGap(neck.yaw, flip != 0) - h), -25.0f));
+            // A glance within the cone on release must not turn the body.
+            s.folded = body;
+            grab.update(s, 7, 163, dt, true, true);
+            SeedGrabRelease(neck, 7, body, flip != 0);
+            for (int i = 0; i < hz; ++i) {
+                grab.update(s, 7, 163, dt, false, true);
+                NeckHoldStep(neck, 7, FacingGap(s.folded, flip != 0), false, dt, 25, 0.12f);
+                CHECK(Near(FacingGap(neck.yaw, flip != 0), body));
+            }
+            grab.update(s, 7, 0, dt, true, true);
+            CHECK(grab.update(s, 7, 0, 0.19f, false, true).addToFields == -15);
+            CHECK(grab.update(s, 8, 12, dt, false, true).addToFields == 12 && !grab.catchingUp);
+        }
+    }
+    std::puts("Build 06 standing deadzone, follow rate and fixed-grip checks complete");
 }
 
 static void folding_moves_body_not_camera()
@@ -1225,7 +1297,7 @@ int main()
     check_turn_near_180_compares_wrapped();
     check_defers_while_turning();
     climb_fold_toward_is_rate_limited_and_keeps_camera();
-    climb_fold_target_cap_and_away_weight();
+    standing_rate_and_grabs();
     folding_moves_body_not_camera();
     off_is_todays_behaviour();
     toggle_edges_do_not_move_camera();

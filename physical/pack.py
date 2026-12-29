@@ -57,8 +57,10 @@ motion = [
      "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
     ('comfort_body_lock_lean_cm', 'int', 25, 0, 25, 'Body Lock lean limit (cm)',
      "How far you can lean horizontally with Body Lock on. Set to 0 to cancel horizontal lean. Turning and vertical movement still work. Adjust while centered."),
+    ('comfort_stand_follow_ms', 'int', 120, 0, 250, 'Standing catch-up (ms)',
+     "Time for the body to follow a turn beyond the standing deadzone. Lower values turn faster. Zero is instant. Grabbing a fixed object pauses body turning."),
     ('comfort_walk_follow_ms', 'int', 80, 0, 250, 'Walking catch-up (ms)',
-     "Time constant for the body to catch up after a turn while walking or crouching. Zero is instant."),
+     "Time for the body to catch up while walking, including crouch walking. Zero is instant."),
     ('comfort_sprint_follow_ms', 'int', 60, 0, 250, 'Sprint catch-up (ms)',
      "Time constant after crossing the sprint angle. Lower values finish the turn sooner. Zero is instant."),
     ('comfort_straight_deg', 'int', 8, 0, 20, 'Straight ahead (degrees)',
@@ -99,7 +101,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build05.exe', out)
+shutil.copy2('Build06.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -111,12 +113,13 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='05', upstream=pins,
+manifest = dict(build='06', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
                 build03='7a29fc541e731f30dab59644d4edb0532b24e36673ebb0d5a63f7cbce6948595',
                 build04='e6a99fdc0b4d910a1cfdedcb0b33f15be7e3653a8e057a9c4419180af20ccda5',
+                build05='5669535f07f21ed74e412359c7fa21dbaab7027a33d58df51094c0e2c7eda2c9',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

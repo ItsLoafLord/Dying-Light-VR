@@ -65,7 +65,10 @@ def profile():
     anim, = [r for r in settings if r['key'] == 'comfort_animation_lock']
     assert (anim['label'], anim['type'], anim['default']) == ('Camera animation lock', 'bool', '1')
     assert 'show_if' not in anim
-    for name in ('animation_lock', 'body_lock', 'body_lock_lean_cm', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
+    rate, = [r for r in settings if r['key'] == 'comfort_stand_follow_ms']
+    assert (rate['type'], rate['lo'], rate['hi'], rate['default'], rate['items']) == ('int', 0, 250, '120', [])
+    assert rate['label'] == 'Standing catch-up (ms)' and 'show_if' not in rate
+    for name in ('stand_follow_ms', 'animation_lock', 'body_lock', 'body_lock_lean_cm', 'walk_follow_ms', 'sprint_follow_ms', 'straight_deg', 'stabilize_pct',
                  'bob_pct', 'sway_pct', 'forced_rotation', 'stairs'):
         row, = [r for r in settings if r['key'] == 'comfort_' + name]
         assert row['tab'] == 'comfort' and not row['locked'] and not row['restart']
@@ -82,27 +85,28 @@ def profile():
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
     # Recognize every previous package, including the script-free installer refresh.
-    for previous in ('original02', 'installer02', 'build03', 'build04'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05'):
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
         write(manifest, json.dumps(meta))
         write(ready, meta[previous].upper())
-        write(cfg, 'mirror=1\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_bob_pct=0\ncomfort_sway_pct=0\n')
+        write(cfg, 'mirror=1\ncomfort_deadzone_stand_deg=13\ncomfort_walk_follow_ms=75\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_bob_pct=0\ncomfort_sway_pct=0\n')
         run(exe, '--install', game)
         assert digest(dll) == meta['layer'] and digest(schema) == meta['schema']
         assert 'comfort_deadzone_sprint_deg=4' in read(cfg) and 'roomscale_enable=0' in read(cfg)
+        assert 'comfort_deadzone_stand_deg=13' in read(cfg) and 'comfort_walk_follow_ms=75' in read(cfg)
         assert 'comfort_body_lock=1' in read(cfg) and 'comfort_body_lock_lean_cm=0' in read(cfg)
         assert 'comfort_bob_pct=0' in read(cfg) and 'comfort_sway_pct=0' in read(cfg)
         assert meta[previous] in {digest(p) for p in config.glob(f'PhysicalTurning-{previous[-2:]}-*/LibOVRRT64_1.dll')}
         assert digest(backup / dll.name) == original[dll]
-    write(cfg, read(cfg) + 'comfort_animation_lock=0\n')
+    write(cfg, read(cfg) + 'comfort_animation_lock=0\ncomfort_stand_follow_ms=0\n')
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01, both 02, 03 and 04 upgrades, camera lock, lean limit, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01, both 02, 03, 04 and 05 upgrades, standing settings, camera lock, lean limit, idempotency and restore passed.')
 
 
 def launcher():
@@ -134,7 +138,7 @@ def launcher():
     check_data()
     assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
     settings = config / 'ovr2xr.txt'
-    write(settings, read(settings) + '\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\n')
+    write(settings, read(settings) + '\ncomfort_stand_follow_ms=90\ncomfort_deadzone_stand_deg=18\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\n')
     flat = {p: digest(p) for p in (config / 'flat_coop').rglob('*') if p.is_file()}
     assert flat
     mode('flat')
@@ -143,10 +147,11 @@ def launcher():
     mode('vr')
     assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
     assert 'comfort_body_lock_lean_cm=0' in read(settings) and 'comfort_body_lock=1' in read(settings)
+    assert 'comfort_stand_follow_ms=90' in read(settings) and 'comfort_deadzone_stand_deg=18' in read(settings)
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 05, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 06, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -156,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 05')
-    exe, manifest = bundle / 'Build05.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 06')
+    exe, manifest = bundle / 'Build06.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

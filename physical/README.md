@@ -1,22 +1,30 @@
-# Dying Light VR 1.2.7 · Build 05
+# Dying Light VR 1.2.7 · Build 06
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 05 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 06 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build05.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build06.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 04 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 05** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 05** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 05**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 05 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 06** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 06** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 06**. If already on 1.2.7, use Launch Flat directly. |
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 05. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 06. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
 **Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. The direct upgrade from Build 01, either Build 02 package or Build 03 preserves your current settings, your original 1.2.7 backup and a separate snapshot of the previous build in the dlvr folder.
+
+## Standing turns and fixed grips
+
+In **VR Comfort**, start with **Standing deadzone** at **25°** and **Standing catch-up** at **120 ms**. While standing still, you can look around within that angle without moving your feet. Turn through 35° and your body follows the extra 10° gradually. Lower the time for a quicker response. At 0 ms you get the instant response from Build 05. A zero deadzone lets the body follow even small turns. The existing 40° maximum head-to-body angle still applies during ordinary movement. At a 40° deadzone this limit takes effect immediately.
+
+A confirmed grab on a ledge, wall, ladder, pipe, rope, zipline, lid, switch handle or socketed fuse pauses head-driven body turns. Your headset remains free to look around. The pause lasts through hand changes until the last grip releases and the game gives you control again. Large turns ease back in. The game still controls scripted movement, including pulling yourself up. Reaching near something, pressing an empty grip, carrying loose loot or holding a weapon leaves turning available.
+
+The grab lock is automatic and independent of **Body Lock**, which controls physical steps. No changes to stick turning, the game data or the co-op files.
 
 ## Camera animation lock
 
@@ -30,7 +38,7 @@ For a comparison, keep Body Lock and the sliders unchanged. Watch a nearby doorf
 
 Enable **Body Lock** in **VR Comfort** to show **Body Lock lean limit (cm)**. The slider works live in the headset and in the launcher with the game closed. It starts at 25 cm and adjusts in 1 cm steps. Upgrading preserves your Body Lock choice.
 
-Build 05 also cancels tiny residual horizontal offsets in the reported pose at 0 cm on foot. To try **0 cm**, sit or stand centered, then move the slider all the way left. Horizontal leaning no longer moves the view away from the body. Your view still rotates with your head, including the natural movement of your eyes around the neck pivot, and you can still crouch. If you want some give, compare 5 and 10 cm. Changing the limit while leaning can shift the view.
+The layer also cancels tiny residual horizontal offsets in the reported pose at 0 cm on foot. To try **0 cm**, sit or stand centered, then move the slider all the way left. Horizontal leaning no longer moves the view away from the body. Your view still rotates with your head, including the natural movement of your eyes around the neck pivot, and you can still crouch. If you want some give, compare 5 and 10 cm. Changing the limit while leaning can shift the view.
 
 - **On** keeps your feet in place during physical steps. The left stick still moves your character. Head turning, physical crouching and hand tracking remain active. The slider limits horizontal lean in every direction. The stick no longer pulls your view back to center.
 - **Off** brings back your saved **Roomscale** choice. If Roomscale is enabled, return within 5 cm of center after unlocking to resume physical walking. This prevents a held lean becoming an unexpected step. With Roomscale disabled, the usual gradual recentering during stick movement resumes.
@@ -45,6 +53,7 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Body Lock | Off | On or off |
 | Body Lock lean limit | 25 cm | 0–25 cm |
 | Standing deadzone | 25° | 0–40° |
+| Standing catch-up | 120 ms | 0–250 ms |
 | Walking deadzone | 10° | 0–40° |
 | Sprinting deadzone | 6° | 0–40° |
 | Crouching deadzone | 12° | 0–40° |
@@ -58,11 +67,13 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Allow forced camera turns | Off | On or off |
 | Smooth stairs | On | On or off |
 
-Your head controls the view. A glance inside the active angle keeps your path straight, including on the first stride. Cross the moving deadzone to start a turn that settles under your head. Catch-up is a time constant. After one time constant the body has covered about 63% of the turn. Zero gives immediate alignment. Crouching takes priority and uses walking catch-up. The straight-ahead cone affects near-forward movement on foot. Stick turning remains disabled.
+Your head controls the view. A glance inside the active angle keeps your path straight, including on the first stride. Cross the moving deadzone to start a turn that settles under your head. Catch-up is a time constant. After one time constant the body has covered about 63% of the turn. Zero gives immediate alignment. Crouching uses its own deadzone with standing catch-up when stationary and walking catch-up when moving. The straight-ahead cone affects near-forward movement on foot. Stick turning remains disabled.
 
 With the lock off, stabilization reduces short spine oscillations. With either setting, stabilization also eases small stair impulses when **Smooth stairs** is on. Zero strength bypasses both filters and the yaw hold. At full strength, enable **Allow forced camera turns** to compare native traversal turns. The hold covers recognized gameplay events such as a wall kick, zipline or stagger on the normal camera path. Vehicles, scripted cameras, dialogues, and cutscenes keep their own behavior. For cinematics, use the existing **Cutscenes on a screen** option.
 
 ## First check
+
+Stand still and compare a 15° glance with a 35° turn at the default settings. Grab a ledge before the body finishes turning. Look over each shoulder, add the second hand, then release one hand at a time. Check that head tracking stays free and the body starts to follow only after release. Repeat on a pipe and try a two-handed weapon to check normal turning. The log records grip transitions under `[GRABTURN]` in `dlvr_ovr2xr.log`.
 
 1. With Body Lock on, try a small sideways lean at 25 cm and again at 0 cm. Recenter between changes. Check that your feet stay put and turning, crouching and stick movement still work. Switch the lock off while leaning, then return to center and verify Roomscale walking resumes if enabled.
 2. In a clear play space, face down a corridor, glance 4° to one side and start moving forward. Sprint through a corner. If glances still pull your line, try 8° for the sprint deadzone. If your thumb causes drift, raise Straight ahead separately.

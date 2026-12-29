@@ -437,6 +437,7 @@ struct HandState {
     float    gloveW0[kMaxPlaced][12] = {};
 };
 HandState g_hand[2];            // 0 = right, 1 = left (RigGripWorldRead's sides)
+volatile LONG g_holdingLid = 0;   // fixed grip, separate from hovering and portable objects
 volatile LONG g_busy[2] = {};   // tick -> pad: this hand owns a lid / item, or is next to one
 volatile LONG g_padOwned[2] = {};   // pad -> tick: an earlier poller owns this press
 volatile LONG g_zone[2] = {};       // tick -> pad: this hand is in a lid's edge / an item's zone, or owns one (the hip yield, trace 20261119_1215)
@@ -2678,6 +2679,7 @@ void LidHandTick()
         SwitchHandTick(padOwned, swOwns);
     }
     if (!LidByHand || g_ready != 1 || !g_player) {
+        InterlockedExchange(&g_holdingLid, 0);
         g_busy[0] = g_busy[1] = 0;
         g_zone[0] = g_zone[1] = 0;
         return;
@@ -3515,6 +3517,7 @@ void LidHandTick()
         InterlockedExchange(&g_busy[side], isNear ? 1 : 0);
         InterlockedExchange(&g_zone[side], inZone ? 1 : 0);
     }
+    InterlockedExchange(&g_holdingLid, (g_hand[0].lid >= 0 || g_hand[1].lid >= 0) ? 1 : 0);
     // ---- lids released off rest keep their angle (visual only), until the game's clip owns them or they are far ----
     float any[3];
     const bool haveAny = HandWorldPos(0, any) || HandWorldPos(1, any);
@@ -3575,6 +3578,12 @@ void LidHandPoll(bool vrGrip, bool leftOwned, bool rightOwned, bool& withholdL1,
     // ... and a gravity glove that shows / locks / flies a target on that hand (trace 20261221_1420 - the same rule)
     withholdL1 = downL && !leftOwned && (g_busy[1] != 0 || FuseHandBusy(1) || SwitchHandBusy(1) || GravGloveOwns(1));
     withholdR1 = downR && !rightOwned && (g_busy[0] != 0 || FuseHandBusy(0) || SwitchHandBusy(0) || GravGloveOwns(0));
+}
+
+bool LidHandFixedGrip()
+{
+    return LidByHand && (g_holdingLid != 0 || SwitchHandHolding(0) ||
+                        SwitchHandHolding(1) || FuseHandTurningSocket());
 }
 
 bool LidHandHandInZone(int side)

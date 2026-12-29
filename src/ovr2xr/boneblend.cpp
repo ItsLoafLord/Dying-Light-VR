@@ -22289,14 +22289,16 @@ constexpr long kMaxLines = 100;    // INV-9: never a flood
 bool Pending() { return InterlockedCompareExchange(&g_pendingMdeg, 0, 0) != 0; }
 
 // Called for the LOCAL player only, before the engine's chase. Game update thread.
-void Apply(uintptr_t a1)
+void Apply(uintptr_t a1, bool fixedGrip)
 {
     const LONG q = InterlockedExchange(&g_pendingMdeg, 0);
     if (q == 0) { return; }
     const float d = static_cast<float>(q) * 0.001f;
     uintptr_t iface = 0, vt = 0;
     const char* drop = nullptr;
-    if (!snap::g_select || !snap::ActiveIface(a1, iface, vt)) {
+    if (fixedGrip) {
+        drop = "fixed grip owns the body heading";
+    } else if (!snap::g_select || !snap::ActiveIface(a1, iface, vt)) {
         drop = "FAULT calling the active-look selector";
     } else if (!iface || vt - snap::g_gd != lookpitch::LookVt()) {
         drop = "the active look controller is NOT LookController";
@@ -22326,37 +22328,37 @@ void Apply(uintptr_t a1)
 
 }  // namespace climbturn
 
-// Keep the pipe ownership guard during native traversal. There is no artificial view offset.
+// Observe native ladder, pipe and rope attachments without moving the native controller.
 namespace poleview {
 
 constexpr int kLadderGroup  = 7;      // +B9F220's group for every ladder start (ENGINE_ARCH §4a)
-constexpr int kPipeKind     = 1;      // LadderDI +0x36C: 0 ladder, 1 pipe, 2 / 3 ropes
-// The local player's stock pipe hold. group / kind for the log (-1 = not reached). fault = an SEH fault in the reads.
-bool ReadPipeHold(uintptr_t a1, int& group, int& kind, uintptr_t& ladder, bool& fault)
+bool NativeLadderHold(uintptr_t a1)
 {
-    group = -1; kind = -1; ladder = 0; fault = false;
     __try {
-        group = *reinterpret_cast<const int*>(a1 + 3324);
+        const int group = *reinterpret_cast<const int*>(a1 + 3324);
         if (group != kLadderGroup) { return false; }
         const uintptr_t ctl = *reinterpret_cast<const uintptr_t*>(a1 + 3032);
         if (!ctl || !*reinterpret_cast<const unsigned char*>(ctl + 16)) { return false; }
         if (!*reinterpret_cast<const uintptr_t*>(ctl + 360)) { return false; }
-        ladder = *reinterpret_cast<const uintptr_t*>(ctl + 368);
+        const uintptr_t ladder = *reinterpret_cast<const uintptr_t*>(ctl + 368);
         if (!ladder) { return false; }
-        kind = *reinterpret_cast<const int*>(ladder + 0x36C);
-        return kind == kPipeKind;
+        const int kind = *reinterpret_cast<const int*>(ladder + 0x36C);
+        return kind >= 0 && kind <= 3; // ladder, pipe, ropes
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        fault = true;
         return false;
     }
 }
 
-bool Begin(uintptr_t a1)
+bool NativeEdgeHold(uintptr_t player)
 {
-    int group = -1, kind = -1;
-    uintptr_t ladder = 0;
-    bool fault = false;
-    return !ClimbInputOwned() && ReadPipeHold(a1, group, kind, ladder, fault);
+    // Check this player's live controller, independent of weapon hiding or
+    // the single-player native-to-physical ledge handover.
+    using namespace playertail::itemhide;
+    const uintptr_t edge = SafeReadPtr(player + kEdgeGrabSlot);
+    unsigned char active = 0;
+    if (!edge || !SafeByte(edge + kActiveOff, active) || !active || SafeReadPtr(edge + 8) != player) { return false; }
+    static Ctl verified{};
+    return Verify(verified, edge, "EdgeGrabController", "fixed grip", kEdgeGrabSlot);
 }
 }  // namespace poleview
 
@@ -22568,10 +22570,8 @@ void Sample(uintptr_t a1, float addend)
 // The camera total (fields + addend) is h on every path (headfollow_logic.h), so the view, AFW's declaration (it pairs
 // +4460-after-the-add with the stripped yaw, both unchanged) and the hand mapping (camera vs head) are as before; only
 // +4468 / +4588 / +4592 - the body and movement - now carry the head's yaw.
-// Rope, cutscene, vehicle or grab owning the look: nothing is written (their own writers own +4468, as for snap); the
-// outstanding yaw folds in one update when LookController is back. Switch off: folded freezes, D2 carries the rest.
-// COST: per LOCAL player update while the switch is on, one active-look selector call (a <= 10-entry table walk the
-// engine itself makes every update) and, when the head moved, four float reads + four writes. Nothing else.
+// Fixed grips leave further head yaw in the camera. The release is bounded
+// until normal look ownership and body following have returned.
 // [LOADBEARING: HEAD-FOLLOW] with comfort_body_follows_head=1 and head_yaw_decouple active this is the ONLY thing that
 //      turns the character's body and walking direction with the head. Proven by INV-262 (the body follows +4468 via
 //      BA1FD0 -> +4592 -> +4588) + INV-263 (the camera reads +4460) + snap's identical four-field write. Since 2026-10-29
@@ -22581,7 +22581,6 @@ namespace follow {
 
 headfollow::State g_s;
 float     g_addend = 0.0f;   // what D2 adds to +4460 after the chase this update
-bool      g_poleHold = false;   // trace 20261210_2050: set by Hook - on the game's own pipe hold the fold holds (camyaw::poleview)
 bool      g_saidFirst = false, g_saidRefused = false, g_wasPaused = false;
 ULONGLONG g_winStart = 0;
 long long g_folded = 0, g_paused = 0, g_off = 0, g_faults = 0, g_selFaults = 0;
@@ -22673,15 +22672,17 @@ float ActualBodyTurn(uintptr_t a1, float folded)
 headfollow::NeckHoldState g_neck;
 long long g_nhClamped = 0, g_nhWalking = 0, g_nhResets = 0;
 float     g_nhMin = 0.0f, g_nhMax = 0.0f;
-float FacingWithNeck(uintptr_t a1, float h, float folded, float dt)
+float FacingWithNeck(uintptr_t a1, float folded, float dt)
 {
+    const float h = folded;   // the actual look, rate-limited only during grab release
     float sx = 0.0f, sy = 0.0f;
     const bool walking = GetControllerStick(kLeftHand, sx, sy) && (sx * sx + sy * sy) > 0.20f * 0.20f;
     const bool flip = HeadYawDecoupleFlipLatched();
     const bool crouch = BodyFollowCrouched();
     const bool sprint = walking && !crouch && ReadNativeSprint(a1) == 1;
     const float range = headfollow::FollowRange(ComfortFollowAngles, walking, sprint, crouch);
-    const float tau = 0.001f * (sprint ? physical::tuning.sprintMs : physical::tuning.walkMs);
+    const float tau = 0.001f * (!walking ? physical::tuning.standMs :
+                                sprint ? physical::tuning.sprintMs : physical::tuning.walkMs);
     g_moving = walking;
     const headfollow::NeckOut n = headfollow::NeckHoldStep(g_neck, a1, flip ? -h : h, walking, dt, range, tau);
     const float gapField = headfollow::FacingGap(n.gapXrDeg, flip);
@@ -22707,8 +22708,8 @@ float FacingWithNeck(uintptr_t a1, float h, float folded, float dt)
         g_torsoSaidFirst = true;
         // [PROBE: HEADFOLLOW] gate=comfort_body_follows_head  site=HEADSET  log-only=no
         LOG("boneblend: [HEADFOLLOW] NECK HOLD FIRST (logged unconditionally) - the body holds while the head turns, range %.0f deg, "
-            "re-centre while walking tau %.2f s (trace 20261119_1430): head %+.2f (flip %d), gap %+.2f | look %+.2f -> facing %+.2f "
-            "(was %+.2f) | player %p", range, headfollow::kNeckRecentreTauS, h, flip ? 1 : 0, n.gapXrDeg, look,
+            "active catch-up tau %.3f s, head %+.2f (flip %d), gap %+.2f | look %+.2f -> facing %+.2f "
+            "(was %+.2f) | player %p", range, tau, h, flip ? 1 : 0, n.gapXrDeg, look,
             after, before, reinterpret_cast<void*>(a1));
     }
     return folded + headfollow::Wrap180(after - look);
@@ -22837,47 +22838,65 @@ bool ZipLookOnBody(uintptr_t a1)
 
 // (LookOnBodyNote - the per-episode LOOK-ON-BODY #n line and its episode state - cut for 1.2, trace 20261213_2130)
 
-// trace 20261128_1430 B2: the fold's physical-climbing state - in a hold (ref = the fold at the grab, weight = how far the head is turned
-// away from the wall) and the catch-up after it. Game thread only (Before).
-struct ClimbFold { unsigned long long obj = 0; bool holding = false, catchingUp = false; float ref = 0.0f, weight = 0.0f; };
-ClimbFold g_cf;
+headfollow::GrabTurn g_cf;
 
-void Before(uintptr_t a1, float h, float dt)
+headfollow::FixedGrips ReadGrips(uintptr_t player)
+{
+    return { ClimbInputOwnedMask(), LidHandFixedGrip(),
+             poleview::NativeLadderHold(player) || poleview::NativeEdgeHold(player) || ZipLookOnBody(player) };
+}
+
+// On an ordinary on-foot grab, there can still be a gap between current
+// facing and look. Put that gap in the camera once. Never move +4588.
+// Otherwise the native facing spring could finish a turn after attachment.
+void HoldCurrentFacing(uintptr_t player)
+{
+    if (!g_htvValid || g_htvObj != player || g_s.obj != player || GetTickCount64() - g_htvMs > 100) { return; }
+    __try {
+        float& camera = *reinterpret_cast<float*>(player + 4460);
+        float& look = *reinterpret_cast<float*>(player + 4468);
+        const float facing = *reinterpret_cast<const float*>(player + 4588);
+        float& target = *reinterpret_cast<float*>(player + 4592);
+        const float gap = headfollow::GrabLookGap(facing, look);
+        if (gap == 0 || !std::isfinite(camera) || !std::isfinite(target)) { return; }
+        camera += gap;
+        look += gap;
+        target = facing;
+        g_s.folded = headfollow::Wrap180(g_s.folded + gap);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ++g_faults; }
+}
+
+void Before(uintptr_t a1, float h, float dt, const headfollow::FixedGrips& grips)
 {
     ++g_motionTick;
     g_motionDt = dt;
     g_moving = false;
-    // trace 20261128_1430 B2 (Jay: "Yes, build all three"): was `on = ComfortBodyFollowsHead && !ClimbActive()` - the fold FROZE through a
-    // physical hold and the release folded the whole head turn in ONE update (RUN CL23: 132-145 deg, both arms flipped). Now, while a hold
-    // is active, the fold moves toward the grab-time fold + the head turn, capped at kClimbFoldCapDeg and scaled by how far the head is
-    // turned AWAY from the wall (0 while it faces the wall within 70 deg - the mantle-request posture, where the game's start gates read
-    // the body frame), at <= kClimbFoldRateDegPerS; after the hold it eases to the head at the same rate. The facing write (neck hold)
-    // stays off during the hold, as before. The camera addend keeps the view on the head throughout.
-    const bool climbing = ClimbActive();
     const bool on = ComfortBodyFollowsHead;
     uintptr_t vt = 0;
     bool fault = false;
-    // trace 20261210_2050: not owned on the game's own pipe hold - the fold and the facing write move you round the pipe (Jay).
-    const bool owned = on && !g_poleHold && snap::LookOwned(a1, vt, fault);
+    const bool owned = on && !grips.native && snap::LookOwned(a1, vt, fault);
+    int lobJump = -1;
+    const bool lookOnBody = owned && LookOnBody(a1, lobJump);
+    const bool held = on && grips.any();
+    const bool wasHolding = g_cf.obj == a1 && g_cf.holding;
+    const bool returning = wasHolding || (g_cf.obj == a1 && g_cf.catchingUp);
+    const bool canFollow = owned && !(returning && lookOnBody);
+    if (held && !wasHolding && owned && !lookOnBody) { HoldCurrentFacing(a1); }
+    if (held != wasHolding) {
+        LOG("boneblend: [GRABTURN] %s | climb mask %u interaction %d native %d | head %.1f fold %.1f",
+            held ? "hold" : "release", grips.climbMask, grips.interaction ? 1 : 0, grips.native ? 1 : 0, h, g_s.folded);
+    }
+    if (!on) { g_cf = {}; }
+    // Resume from the actual previous body heading even when the game owned
+    // the look for a few ticks after release. Feed the neck only the portion
+    // of the turn already applied to the look, so it cannot turn twice.
+    if (returning && !held && canFollow && !g_neck.have) {
+        headfollow::SeedGrabRelease(g_neck, a1, ActualBodyTurn(a1, g_s.folded), HeadYawDecoupleFlipLatched());
+    }
     const float prevFolded = g_s.folded;
     const unsigned long long prevObj = g_s.obj;
-    if (g_cf.obj != a1) { g_cf = ClimbFold{}; g_cf.obj = a1; }
-    if (climbing && !g_cf.holding) { g_cf.holding = true; g_cf.catchingUp = false; g_cf.ref = (g_s.obj == a1) ? g_s.folded : 0.0f; }
-    if (!climbing && g_cf.holding) { g_cf.holding = false; g_cf.catchingUp = true; }
-    if (!on) { g_cf.catchingUp = false; }
-    headfollow::Step st{ 0.0f, 0.0f };
-    if (owned && (g_cf.holding || g_cf.catchingUp)) {
-        const float maxStep = headfollow::kClimbFoldRateDegPerS * ((std::isfinite(dt) && dt > 0.0f && dt < 0.25f) ? dt : 0.0f);
-        float target = h;
-        if (g_cf.holding) {
-            g_cf.weight = headfollow::ClimbAwayWeight(ClimbHeadIntoWallDot());
-            target = headfollow::ClimbFoldTarget(g_cf.ref, h, headfollow::kClimbFoldCapDeg * g_cf.weight);
-        }
-        st = headfollow::UpdateToward(g_s, a1, h, target, maxStep);
-        if (g_cf.catchingUp && fabsf(headfollow::Wrap180(h - g_s.folded)) < 0.5f) { g_cf.catchingUp = false; }
-    } else {
-        st = headfollow::Update(g_s, a1, h, owned && !g_cf.holding);   // not owned during a hold: the fold holds, as before
-    }
+    const auto prevGrab = g_cf;
+    headfollow::Step st = g_cf.update(g_s, a1, h, dt, held, canFollow);
     bool foldOk = true;
     if (st.addToFields != 0.0f) {
         float b[4] = {}, a[4] = {};
@@ -22891,6 +22910,7 @@ void Before(uintptr_t a1, float h, float dt)
         } else {   // nothing was written: the body holds what it had, D2 carries the rest
             ++g_faults;
             foldOk = false;
+            g_cf = prevGrab;
             g_s.folded = prevObj == a1 ? prevFolded : 0.0f;
             st.addend = headfollow::Wrap180(h - g_s.folded);
         }
@@ -22909,18 +22929,10 @@ void Before(uintptr_t a1, float h, float dt)
         g_pausedVtRva = vt ? vt - snap::g_gd : 0;
     }
     g_addend = st.addend;
-    // The body faces the look (the hand twist is removed, trace 20261119_1400): only on an update that folded cleanly (LookController
-    // owns the look, switch on). Otherwise the body turn published is the head fold, as before.
     float bodyTurn = g_s.folded;
-    // Wall-kick spin fix (trace 20261119_2215): not while the engine clamps the look onto the body - see LookOnBody.
-    int lobJump = -1;
-    const bool lookOnBodyMove = on && owned && foldOk && LookOnBody(a1, lobJump);
-    // trace 20261213_1720: a zipline ride holds the look round the body by another path - see ZipLookOnBody.
-    const bool lookOnBodyZip = on && owned && foldOk && !lookOnBodyMove && ZipLookOnBody(a1);
-    const bool lookOnBody = lookOnBodyMove || lookOnBodyZip;
-    g_constrained = lookOnBody || climbing || g_poleHold;
-    if (on && owned && foldOk && !lookOnBody && !climbing) {   // trace 20261128_1430 B2: the neck-hold facing write stays off in a hold
-        bodyTurn = FacingWithNeck(a1, h, g_s.folded, dt);
+    g_constrained = lookOnBody || held;
+    if (canFollow && foldOk && !lookOnBody && !held) {
+        bodyTurn = FacingWithNeck(a1, g_s.folded, dt);
     } else {
         g_neck.have = false; // discard a stale turn after a cutscene, pipe, climb or controller change
         PublishTorso(0.0f, false);
@@ -22951,8 +22963,8 @@ void Before(uintptr_t a1, float h, float dt)
         // [PROBE: HEADFOLLOW] gate=comfort_body_follows_head  site=HEADSET  log-only=no
         LOG_PERIODIC("boneblend: [HEADFOLLOW] 5 s | comfort_body_follows_head %d | updates folded %lld, paused (look not "
             "LookController) %lld (last vt +%llX), switch off %lld, selector faults %lld, write faults %lld | largest "
-            "single-update fold %.2f deg, largest resume fold %.2f deg | camera addend while folding max %.2f deg (must "
-            "read 0.00) | head yaw %+.2f, folded %+.2f | body-facing delta %+.1f deg | self-check %s | reported head position "
+            "single-update fold %.2f deg, largest resume fold %.2f deg | camera addend while folding max %.2f deg "
+            "| head yaw %+.2f, folded %+.2f | body-facing delta %+.1f deg | self-check %s | reported head position "
             "turned by %+.1f deg | elbow axis vs root max %.1f deg, at rest %.1f deg (-1 = no sample) | check re-latched for the "
             "stick %ld, held for the root %ld (this player) | neck hold (hand twist removed) %lld updates, gap min %+.1f max %+.1f "
             "deg, clamped %lld, re-centring (moving) %lld, reset %lld, facing write faults %lld",
@@ -23207,7 +23219,7 @@ float ComfortYaw(uintptr_t obj, float h, float nativeView, float dt, bool reset)
     const bool forced = eligible && (follow::g_constrained || rope || group == 7 || group == 16 || group == 30 ||
                                     BreakoutGrabNow(reinterpret_cast<void*>(obj)));
     const bool freeWalk = eligible && regular && !forced && RoomscaleOnFoot(group) && follow::g_htvValid &&
-                          follow::g_htvObj == obj && !follow::g_cf.catchingUp && ComfortMoveActive(obj);
+                          follow::g_htvObj == obj && !follow::g_cf.holding && !follow::g_cf.catchingUp && ComfortMoveActive(obj);
     InterlockedExchange64(&g_walkStamp, freeWalk ? static_cast<LONG64>(now) : 0);
     float look = 0;
     if (!eligible || !HeadYawLookEnableFix || !g_lookGuardReady || !follow::ReadLook(obj, look)) {
@@ -23251,11 +23263,8 @@ void __fastcall Hook(void* self, float dt, char reset)
     if (pitchOn && isLocal) {
         lookpitch::Anchor(a1);
     }
-    const bool pole = local && poleview::Begin(a1);
-    if (climbOn && isLocal) {   // trace 20261205_1815: the pole turn's view part (snap's own write, + = right)
-        climbturn::Apply(a1);
-    }
-    follow::g_poleHold = pole;
+    const auto grips = local ? follow::ReadGrips(a1) : headfollow::FixedGrips{};
+    if (climbOn && isLocal) { climbturn::Apply(a1, grips.any() || follow::g_cf.holding); }
     if (isLocal && !yawOn && ComfortBodyFollowsHead && !follow::g_saidRefused) {
         follow::g_saidRefused = true;
         // [PROBE: HEADFOLLOW] gate=comfort_body_follows_head  site=HEADSET  log-only=no
@@ -23273,7 +23282,7 @@ void __fastcall Hook(void* self, float dt, char reset)
             h = -h;
         }
         cutscene::Before(a1, h, sy);   // INV-620 (c): the snap at a cutscene's start, the body turn at its end - before the fold
-        follow::Before(a1, h, dt);
+        follow::Before(a1, h, dt, grips);
     }
     g_inChase = true;
     g_true(self, dt, reset);

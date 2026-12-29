@@ -120,7 +120,7 @@ volatile LONG g_readySeq = 0;
 int   g_readyN = 0;
 void* g_readyObj[kMaxCache] = {};
 // ---- game -> any reader ----
-volatile LONG g_hold[2] = {};
+volatile LONG g_hold[2] = {};   // 0 free, 1 carried, 2 held in a fixed socket
 volatile LONG g_busy[2] = {};
 volatile LONG g_nNull = 0;
 
@@ -896,7 +896,9 @@ void FuseHandTick(const bool padOwned[2], const bool lidOwns[2])
                 }
             }
         }
-        InterlockedExchange(&g_hold[side], H.panel >= 0 ? 1 : 0);
+        const bool inSocket = H.panel >= 0 && H.panel < kMaxCache && H.fuse >= 0 && H.fuse < 2 &&
+                              g_p[H.panel].f[H.fuse].phase == fh::Phase::InSocket;
+        InterlockedExchange(&g_hold[side], inSocket ? 2 : H.panel >= 0 ? 1 : 0);
         InterlockedExchange(&g_busy[side], busy ? 1 : 0);
     }
     // ---- the writes (OFF panels): every fuse every tick, the local read back first (spec 4.4, R3) ----
@@ -1014,6 +1016,11 @@ bool FuseHandHolding(int side)
 {
     if (!LidByHand || side < 0 || side > 1) { return false; }
     return g_hold[side] != 0;
+}
+
+bool FuseHandTurningSocket()
+{
+    return LidByHand && (g_hold[0] == 2 || g_hold[1] == 2);
 }
 
 bool FuseHandBusy(int side)
