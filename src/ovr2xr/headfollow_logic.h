@@ -423,7 +423,7 @@ constexpr float kNeckRecentreTauS = 0.080f;
 constexpr float kNeckSettleDeg = 0.25f;
 
 struct FollowAngles {
-    int stand = 25, walk = 10, sprint = 6, crouch = 12;
+    int stand = 5, walk = 5, sprint = 5, crouch = 12;
 };
 inline float FollowRange(const FollowAngles& a, bool moving, bool sprint, bool crouch)
 {
@@ -525,6 +525,29 @@ inline NeckOut NeckHoldStep(NeckHoldState& s, unsigned long long obj, float head
     return o;
 }
 
+// Movement has its own heading. Seed from the resting body so starting a
+// stride during a glance keeps the original line. Once moving, only the
+// folded head yaw steers this heading, independent of the body's deadzone.
+// Reuse the same short-arc catch-up so a completed corner has no yaw bias.
+struct MovementDirection {
+    NeckHoldState heading{};
+
+    float update(const NeckHoldState& body, const NeckOut& pose, bool walking,
+                 float dt, int degrees, float tauS)
+    {
+        if (!walking || degrees <= 0 || !(dt > 0 && dt <= 0.1f) || pose.reset ||
+            !heading.have || heading.obj != body.obj) {
+            // Off returns the exact Build 06 gap, including the body's
+            // smoothing. A new stride never inherits an unfinished turn.
+            heading = body;
+            heading.aligning = false;
+            return pose.gapXrDeg;
+        }
+        const float range = static_cast<float>(degrees > 30 ? 30 : degrees);
+        return NeckHoldStep(heading, body.obj, body.lastH, true, dt, range, tauS).gapXrDeg;
+    }
+};
+
 // The facing to write: look + gap, reached from the engine's unwrapped facing the short way (never a 360 step).
 inline float FacingTarget(float lookDeg, float gapFieldDeg, float facingNowDeg)
 {
@@ -588,7 +611,7 @@ inline WalkOut WalkOnLook(const float m[12], const float l[3], const float w[3],
     return o;
 }
 
-// A published torso gap is used only if a FOLDING update wrote it under kTorsoStickStaleMs ago (walk follows the look's gate).
+// A published travel gap is used only if a FOLDING update wrote it under kTorsoStickStaleMs ago (walk follows the look's gate).
 inline bool StickGapFresh(unsigned long long nowMs, unsigned long long pubMs, bool pubFolding)
 {
     return pubMs != 0 && pubFolding && nowMs >= pubMs && nowMs - pubMs < kTorsoStickStaleMs;

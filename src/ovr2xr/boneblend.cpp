@@ -54,6 +54,8 @@
 #include "weaponoffset.h"   // WeaponOffsetOnHeld - the per-weapon grip offset's live model, from CheckHeldItems (trace 20261209_1048)
 #include "headfollow_logic.h"
 #include "comfort_motion.h"
+#include "overlay.h"
+#include "calibscreen.h"
 #include "headpose.h"
 #include "cinlook.h"         // CinLookArmed / CinLookReport - the cutscene look fix (INV-620 (a)); (c) refuses without it
 #include "cinyaw_logic.h"    // cinyaw::Update - the cutscene head turn's snap and hand-back (INV-620 (c))
@@ -22601,9 +22603,11 @@ void PublishFolded(float folded, unsigned long long obj)
     InterlockedExchange64(&g_pubObj, static_cast<LONGLONG>(obj));
 }
 
-// The body and travel heading share the same gap. The view and hand aim remain independent.
+// Only the walking hook consumes this travel gap. Body, hands and camera
+// keep their ordinary facing, even with a wider movement deadzone.
+headfollow::MovementDirection g_direction;
 bool      g_torsoSaidFirst = false;
-volatile LONG     g_pubTorsoGapBits = 0;   // OpenXR degrees, + = body left of the look
+volatile LONG     g_pubTravelGapBits = 0;  // OpenXR degrees, + = travel left of the look
 volatile LONGLONG g_pubTorsoMs      = 0;   // GetTickCount64 of the publish, 0 = never
 volatile LONG     g_pubTorsoFolding = 0;   // 1 = published by an update that folded and wrote the facing
 long long g_tN = 0, g_tFaults = 0;         // the 5 s line: updates the facing was set on the look / write faults
@@ -22621,10 +22625,10 @@ bool      g_moving = false, g_constrained = false;
 
 void PublishTorso(float gapXrDeg, bool folding)
 {
-    if (!folding) { g_htvValid = false; }
+    if (!folding) { g_htvValid = false; g_direction = {}; }
     LONG bits = 0;
     memcpy(&bits, &gapXrDeg, sizeof(bits));
-    InterlockedExchange(&g_pubTorsoGapBits, bits);
+    InterlockedExchange(&g_pubTravelGapBits, bits);
     InterlockedExchange(&g_pubTorsoFolding, folding ? 1 : 0);
     InterlockedExchange64(&g_pubTorsoMs, static_cast<LONGLONG>(GetTickCount64()));
 }
@@ -22698,7 +22702,11 @@ float FacingWithNeck(uintptr_t a1, float folded, float dt)
     if (n.clamped) { ++g_nhClamped; }
     if (n.recentring) { ++g_nhWalking; }
     if (n.reset) { ++g_nhResets; }
-    PublishTorso(n.gapXrDeg, true);
+    // Advance once per local yaw update. The physics hook can run at a
+    // different cadence, so it only reads this published result.
+    const bool travel = walking && ComfortOnFoot() && !uipin::GameMenuOpen() &&
+                        !OverlayVisible() && !CalibScreenActive();
+    PublishTorso(g_direction.update(g_neck, n, travel, dt, physical::tuning.directionDeg, tau), true);
     g_htvGapDeg = headfollow::Wrap180(after - look);   // the body's turn off the look: the view hold's G
     g_htvAfter  = after;
     g_htvObj    = a1;
@@ -23201,6 +23209,7 @@ void After(uintptr_t a1, uintptr_t vt)
 physical::YawHold g_comfortYaw;
 volatile LONG g_lookGuardReady = 0;
 volatile LONG64 g_walkStamp = 0;
+GroundIssue g_walkIssue{"no-local-camera"}; // only read and written on the game thread
 ULONGLONG g_yawStamp = 0;
 
 float ComfortYaw(uintptr_t obj, float h, float nativeView, float dt, bool reset)
@@ -23218,8 +23227,19 @@ float ComfortYaw(uintptr_t obj, float h, float nativeView, float dt, bool reset)
                           ReadBranchState(obj, eye, flag, vehicle) && !eye && !flag && !vehicle;
     const bool forced = eligible && (follow::g_constrained || rope || group == 7 || group == 16 || group == 30 ||
                                     BreakoutGrabNow(reinterpret_cast<void*>(obj)));
-    const bool freeWalk = eligible && regular && !forced && RoomscaleOnFoot(group) && follow::g_htvValid &&
-                          follow::g_htvObj == obj && !follow::g_cf.holding && !follow::g_cf.catchingUp && ComfortMoveActive(obj);
+    // The first failing gate is also the camera lock's diagnostic reason.
+    g_walkIssue = {};
+    if (reset) { g_walkIssue = {"camera-reset"}; }
+    else if (!valid) { g_walkIssue = {"controller-read", true}; }
+    else if (!regular) { g_walkIssue = {"alternate-camera"}; }
+    else if (!eligible) { g_walkIssue = {"native-camera"}; }
+    else if (follow::g_cf.holding || follow::g_cf.catchingUp) { g_walkIssue = {"fixed-grip"}; }
+    else if (forced) { g_walkIssue = {"forced-turn"}; }
+    else if (!RoomscaleOnFoot(group)) { g_walkIssue = {"controller-group"}; }
+    else if (!follow::g_htvValid) { g_walkIssue = {"facing-missing", true}; }
+    else if (follow::g_htvObj != obj) { g_walkIssue = {"facing-owner"}; }
+    else if (!ComfortMoveActive(obj)) { g_walkIssue = {"move-controller", true}; }
+    const bool freeWalk = !g_walkIssue.reason;
     InterlockedExchange64(&g_walkStamp, freeWalk ? static_cast<LONG64>(now) : 0);
     float look = 0;
     if (!eligible || !HeadYawLookEnableFix || !g_lookGuardReady || !follow::ReadLook(obj, look)) {
@@ -23292,6 +23312,7 @@ void __fastcall Hook(void* self, float dt, char reset)
         ++g_notLocal;
         if (g_addedObj == a1) {   // was local, is not any more (e.g. ownership moved): leave nothing behind
             g_comfortYaw = {};
+            g_walkIssue = {"player-changed"};
             InterlockedExchange64(&g_walkStamp, 0);
             g_added = 0.0f;
             g_addedObj = 0;
@@ -23663,7 +23684,7 @@ void Install()
 
 }  // namespace shakeyaw
 
-// Redirect the validated player walk vector to the same heading as the torso.
+// Rotate the full local walk vector onto the published movement heading.
 // The original still owns traversal, unknown controllers and stale samples.
 namespace walklook {
 
@@ -23694,7 +23715,8 @@ volatile LONG64 g_win[kReasons] = {};
 volatile LONG64 g_winMs = 0;
 volatile LONG   g_winN = 0;
 volatile LONG   g_maxErrUm = 0;    // largest self-check error in the window, micrometres / s
-volatile LONG   g_maxTurnCdeg = 0; // largest |root - look| turned back in the window, centi-degrees
+volatile LONG   g_maxTurnCdeg = 0; // largest |root - travel| in centi-degrees
+volatile LONG   g_maxGapCdeg = 0;  // largest |look - travel| in centi-degrees
 
 void Bump(volatile LONG* slot, LONG v)
 {
@@ -23725,13 +23747,16 @@ void Window(ULONGLONG now)
     }
     const LONG errUm = InterlockedExchange(&g_maxErrUm, 0);
     const LONG turnC = InterlockedExchange(&g_maxTurnCdeg, 0);
+    const LONG gapC = InterlockedExchange(&g_maxGapCdeg, 0);
     const LONG w = InterlockedIncrement(&g_winN);
     if (c[kFixed] > 0 || refused > 0 || (w % 12) == 1) {
         // [PROBE: WALKLOOK] gate=comfort_body_follows_head  site=HEADSET  log-only=no
-        LOG("boneblend: [WALKLOOK] 5 s | turned to the look %lld (largest turn %.1f deg) | passed through: not the local player %lld, "
+        LOG("boneblend: [WALKLOOK] 5 s | steered %lld (largest turn %.1f deg) | direction deadzone %d deg, max look gap %.1f deg "
+            "| passed through: not the local player %lld, "
             "fold not folding %lld, controller not MoveController %lld | REFUSED: non-finite %lld, root not upright %lld, "
             "self-check failed %lld (largest error %.3f mm/s), read fault %lld | comfort_body_follows_head %d",
-            c[kFixed], static_cast<float>(turnC) / 100.0f, c[kNotPlayer], c[kNotFolding], c[kNotMoveCtl], c[kNonFinite],
+            c[kFixed], static_cast<float>(turnC) / 100.0f, physical::tuning.directionDeg, static_cast<float>(gapC) / 100.0f,
+            c[kNotPlayer], c[kNotFolding], c[kNotMoveCtl], c[kNonFinite],
             c[kNotUpright], c[kCheckFailed], static_cast<float>(errUm) / 1000.0f, c[kFault], ComfortBodyFollowsHead ? 1 : 0);
     }
 }
@@ -23765,7 +23790,7 @@ Reason Decide(uintptr_t a1, const float* w, float* send)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return kFault;
     }
-    const LONG gapBits = InterlockedCompareExchange(&camyaw::follow::g_pubTorsoGapBits, 0, 0);
+    const LONG gapBits = InterlockedCompareExchange(&camyaw::follow::g_pubTravelGapBits, 0, 0);
     float gapXr = 0.0f;
     memcpy(&gapXr, &gapBits, sizeof(gapXr));
     const float travel = look + headfollow::FacingGap(gapXr, HeadYawDecoupleFlipLatched());
@@ -23775,8 +23800,8 @@ Reason Decide(uintptr_t a1, const float* w, float* send)
         // [PROBE: WALKLOOK] gate=comfort_body_follows_head  site=HEADSET  log-only=no
         LOG("boneblend: [WALKLOOK] FIRST (logged unconditionally) - verdict %d (0 turned, 1 non-finite, 2 not upright, 3 self-check "
             "failed) | local l %+.3f %+.3f %+.3f | world in %+.3f %+.3f %+.3f | root forward col %+.4f %+.4f %+.4f, up col %+.4f "
-            "%+.4f %+.4f | self-check error %.6f m/s | look %+.2f deg, root - look %+.2f deg | sent %+.3f %+.3f %+.3f | player %p",
-            o.why, l[0], l[1], l[2], w[0], w[1], w[2], m[2], m[6], m[10], m[1], m[5], m[9], o.checkErr, look, o.turnDeg,
+            "%+.4f %+.4f | self-check error %.6f m/s | travel %+.2f deg, root - travel %+.2f deg | sent %+.3f %+.3f %+.3f | player %p",
+            o.why, l[0], l[1], l[2], w[0], w[1], w[2], m[2], m[6], m[10], m[1], m[5], m[9], o.checkErr, travel, o.turnDeg,
             o.w[0], o.w[1], o.w[2], reinterpret_cast<void*>(a1));
     }
     if (o.why != headfollow::kWalkFixed) {
@@ -23784,6 +23809,7 @@ Reason Decide(uintptr_t a1, const float* w, float* send)
              : (o.why == headfollow::kWalkCheckFailed ? kCheckFailed : kNonFinite);
     }
     Bump(&g_maxTurnCdeg, static_cast<LONG>(fabsf(o.turnDeg) * 100.0f));
+    if (l[0] != 0.0f || l[2] != 0.0f) { Bump(&g_maxGapCdeg, static_cast<LONG>(fabsf(gapXr) * 100.0f)); }
     send[0] = o.w[0];
     send[1] = o.w[1];
     send[2] = o.w[2];
@@ -23858,7 +23884,7 @@ void Install()
         static_cast<unsigned long long>(kRva), ::dlvr::buildrva::BuildName(::dlvr::buildrva::ModuleBuild(::dlvr::buildrva::kGamedll)),
         g_xform ? "resolved" : "*** NOT RESOLVED ***", ok ? "OK" : "FAILED", committed ? "yes" : "NO", attempts,
         reinterpret_cast<void*>(g_ret), reinterpret_cast<void*>(g_moveVt), reinterpret_cast<void*>(g_supplier),
-        (ok && committed) ? " - LIVE: walking follows the look while body-follows-head folds"
+        (ok && committed) ? " - LIVE: walking uses the movement heading while body-follows-head folds"
                           : " - *** NOT LIVE: a held-out arm steers walking this session ***");
 }
 
@@ -34507,33 +34533,61 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     static physical::GroundFilter state;
     static struct Window {
         ULONGLONG start = 0;
-        unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0;
-        float maxIdle = 0, maxMove = 0;
+        unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0, resumes = 0;
+        float maxIdle = 0, maxMove = 0, maxStep = 0;
     } w;
+    static const char* lastStop = nullptr;
+    static float previousPoint[3]{};
+    static bool havePoint = false;
     const auto cfg = physical::tuning;
     const ULONGLONG now = GetTickCount64();
     if (!w.start) { w.start = now; }
     if (now - w.start >= 5000) {
         LOG("boneblend: [CAMLOCK] lock %d strength %d bob %d sway %d | calls %u idle %u moving %u seeds %u second writes %u | "
-            "max correction idle %.2f mm moving %.2f mm", cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway,
-            w.calls, w.idle, w.moving, w.seeds, w.repeats, w.maxIdle * 1000.0f, w.maxMove * 1000.0f);
+            "max correction idle %.2f mm moving %.2f mm | skipped %u resumed %u max corrected animation step %.2f mm",
+            cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway, w.calls, w.idle, w.moving, w.seeds, w.repeats,
+            w.maxIdle * 1000.0f, w.maxMove * 1000.0f, w.calls - w.idle - w.moving, w.resumes, w.maxStep * 1000.0f);
         w = {};
         w.start = now;
     }
     ++w.calls;
     physical::Sample s{};
     s.tick = camyaw::follow::g_motionTick;
+    s.stampMs = now;
     s.dt = camyaw::follow::g_motionDt;
     s.vis = static_cast<uintptr_t>(a1);
     s.moving = camyaw::follow::g_moving;
-    if (cfg.strength <= 0 || !ComfortOnFoot() || RigClimbStateBlocked() ||
-        !camyaw::follow::g_htvValid || now - camyaw::follow::g_htvMs > 100 ||
-        !HtvOwner(a1, s.player) || s.player != camyaw::follow::g_htvObj ||
-        BodyFollowCrouched() || ClimbActive() || !ComfortReadSpine(s.vis, s.spine) ||
-        !RoomscaleGroundSample(s.player, s.walk, s.body, s.root)) {
-        state = {};
+    const auto priorTick = state.last.tick;
+    const bool hadAnchor = state.last.player != 0;
+    const bool wasPaused = state.paused != nullptr;
+    // Log transitions once, including a timeout while a guard stays closed.
+    const auto stopped = [&]() {
+        if (hadAnchor && (!wasPaused || !state.paused)) {
+            LOG("boneblend: [CAMLOCK_EVENT] %s reason=%s tick=%u moving=%d gap=%u",
+                state.paused ? "pause" : "reset", state.event, s.tick, s.moving ? 1 : 0, s.tick - priorTick);
+        }
+        if (hadAnchor || !lastStop) { lastStop = state.event; }
+        havePoint = false;
+    };
+    const auto skip = [&](const char* reason, bool transient = false) {
+        state.interrupt(s, reason, transient && cfg.lockAnimation);
+        stopped();
+    };
+    if (cfg.strength <= 0) { skip("disabled"); return; }
+    if (RigClimbStateBlocked() || ClimbActive()) { skip("climbing"); return; }
+    if (BodyFollowCrouched()) { skip("crouch"); return; }
+    if (!ComfortOnFoot()) {
+        const auto issue = camyaw::g_walkIssue;
+        skip(issue.reason ? issue.reason : "walk-stale", issue.transient);
         return;
     }
+    if (!camyaw::follow::g_htvValid) { skip("facing-missing", true); return; }
+    if (now - camyaw::follow::g_htvMs > 100) { skip("facing-stale"); return; }
+    if (!HtvOwner(a1, s.player)) { skip("owner-read", true); return; }
+    if (s.player != camyaw::follow::g_htvObj) { skip("owner-changed"); return; }
+    if (!ComfortReadSpine(s.vis, s.spine)) { skip("spine-read", true); return; }
+    const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root);
+    if (issue.reason) { skip(issue.reason, issue.transient); return; }
     float rotation[9]{}, local[3]{}, world[3]{};
     headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
     if (cfg.lockAnimation) {
@@ -34541,29 +34595,47 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         // Otherwise reuse its exact sample of eye - HSPINE1 + d1.
         if (!twistApplied) {
             float mE[12], mS[12];
-            if (!ReadEyeLever(mE, mS)) { state = {}; return; }
+            if (!ReadEyeLever(mE, mS)) { skip("eye-read", true); return; }
             const float vW[3] = { mE[3] - mS[3] + d1[0], mE[7] - mS[7] + d1[1], mE[11] - mS[11] + d1[2] };
-            if (!HtvV2L(s.player, vW, eye)) { state = {}; return; }
+            if (!HtvV2L(s.player, vW, eye)) { skip("eye-transform", true); return; }
         }
         physical::AnimationPoint(s.spine, eye, twist, rotation, s.point);
     }
     const bool repeat = state.last.player == s.player && state.last.tick == s.tick;
     const auto correction = state.update(s, cfg);
-    if (!state.last.player) { return; }
+    if (!state.last.player) { stopped(); return; }
     // Put the residual back in the current yaw frame and use V2L transpose
     // to convert to world space. Steps are already in world vertical metres.
     headfollow::Mat3MulVecHt(rotation, correction.local, local);
     for (int i = 0; i < 3; ++i) {
         float axis[3]{}, col[3]{};
         axis[i] = 1;
-        if (!HtvV2L(s.player, axis, col) || (i == 1 && col[1] < headfollow::kWalkUprightCos)) {
-            state = {};
-            return;
-        }
+        if (!HtvV2L(s.player, axis, col)) { skip("axis-transform"); return; }
+        if (i == 1 && col[1] < headfollow::kWalkUprightCos) { skip("tilted-root"); return; }
         world[i] = local[0]*col[0] + local[1]*col[1] + local[2]*col[2];
-        if (!(std::fabs(world[i]) < (cfg.lockAnimation ? 0.26f : 0.08f))) { state = {}; return; }
+        if (!(std::fabs(world[i]) < (cfg.lockAnimation ? 0.26f : 0.08f))) { skip("correction-limit"); return; }
     }
-    if (repeat) { ++w.repeats; }
+    if (state.seeded || state.resumed) {
+        LOG("boneblend: [CAMLOCK_EVENT] %s reason=%s previous=%s tick=%u moving=%d gap=%u",
+            state.seeded ? "seed" : "resume", state.event, lastStop ? lastStop : "none", s.tick,
+            s.moving ? 1 : 0, hadAnchor ? s.tick - priorTick : 0);
+        lastStop = nullptr;
+        if (state.resumed) { ++w.resumes; }
+    }
+    // This is the remaining animation in the stabilized local frame, not
+    // real headset motion, world travel, stairs or a dropped-frame count.
+    if (cfg.lockAnimation) {
+        float step2 = 0;
+        for (int i = 0; i < 3; ++i) {
+            const float point = s.point[i] + correction.local[i];
+            const float delta = point - previousPoint[i];
+            step2 += delta*delta;
+            previousPoint[i] = point;
+        }
+        if (havePoint && !state.seeded && step2 > w.maxStep*w.maxStep) { w.maxStep = std::sqrt(step2); }
+    }
+    havePoint = cfg.lockAnimation;
+    if (repeat && !state.seeded) { ++w.repeats; }
     if (state.seeded) { ++w.seeds; }
     if (s.moving) { ++w.moving; } else { ++w.idle; }
     float& peak = s.moving ? w.maxMove : w.maxIdle;

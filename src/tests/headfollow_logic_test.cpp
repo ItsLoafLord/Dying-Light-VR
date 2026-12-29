@@ -1164,12 +1164,12 @@ static void neck_wraps_across_180()
 static void physical_heading()
 {
     FollowAngles a;
-    CHECK(FollowRange(a, false, false, false) == 25);
-    CHECK(FollowRange(a, true, false, false) == 10);
-    CHECK(FollowRange(a, true, true, false) == 6);
+    CHECK(FollowRange(a, false, false, false) == 5);
+    CHECK(FollowRange(a, true, false, false) == 5);
+    CHECK(FollowRange(a, true, true, false) == 5);
     CHECK(FollowRange(a, true, true, true) == 12);
     CHECK(FollowRange(a, false, false, true) == 12);
-    CHECK(FollowRange(a, false, true, false) == 25);
+    CHECK(FollowRange(a, false, true, false) == 5);
     a.sprint = 2;
     CHECK(FollowRange(a, true, true, false) == 2);
 

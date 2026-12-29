@@ -10,6 +10,7 @@ struct Settings {
     int standMs = 120;
     int walkMs = 80;
     int sprintMs = 60;
+    int directionDeg = 5;
     int straightDeg = 8;
     int strength = 100;
     int bob = 0;
@@ -57,6 +58,7 @@ inline void AnimationPoint(const float spine[3], const float eye[3], const float
 struct Sample {
     uintptr_t player = 0, vis = 0, walk = 0, body = 0;
     unsigned tick = 0;
+    uint64_t stampMs = 0;
     float dt = 0;
     float spine[3]{};     // body-space L + R - S
     float point[3]{};     // full animation offset, without hand twist, head or physical arc
@@ -73,42 +75,100 @@ struct GroundFilter {
     bool locked = false, seeded = false;
     Delta output{};
 
+    // A missed read must never extend the lifetime of the reference. Age
+    // is measured from the last validated tick, even on a second eye write.
+    static constexpr unsigned graceMs = 100;
+    const char* paused = nullptr;
+    const char* event = nullptr;
+    float returnOffset[3]{}, returnTime = 0;
+    bool resumed = false;
+
+    bool recent(const Sample& s) const
+    {
+        const unsigned ticks = s.tick - last.tick; // including counter wrap
+        return s.stampMs - last.stampMs <= graceMs &&
+               ticks <= 32 && ticks * last.dt <= 0.10001f;
+    }
+
+    // Return no correction while the native camera is in control. Keep only
+    // a bounded, local reference through transient failures. Never borrow
+    // the last eye pose, stair impulse or tracked headset transform.
+    void interrupt(const Sample& s, const char* why, bool transient = false)
+    {
+        const bool retain = transient && locked && last.player &&
+            s.vis == last.vis && (!s.player || s.player == last.player) &&
+            (!s.walk || s.walk == last.walk) && (!s.body || s.body == last.body);
+        if (!retain || !recent(s)) {
+            *this = {};
+            event = retain ? "grace-expired" : why;
+            return;
+        }
+        seeded = resumed = false;
+        output = {};
+        stairs = 0;
+        if (!paused) { paused = why; }
+        event = why;
+    }
+
     Delta update(const Sample& s, const Settings& cfg)
     {
-        if (!s.player || !s.vis || !s.walk || !s.body || !(s.dt > 0 && s.dt <= 0.1f) || cfg.strength <= 0) {
-            *this = {};
-            return {};
-        }
+        event = nullptr;
+        resumed = seeded = false;
+        if (!s.player || !s.vis || !s.walk || !s.body) { interrupt(s, "owner-invalid"); return {}; }
+        if (!(s.dt > 0 && s.dt <= 0.1f)) { interrupt(s, "invalid-dt"); return {}; }
+        if (cfg.strength <= 0) { interrupt(s, "disabled"); return {}; }
         const bool lock = cfg.lockAnimation;
         const float* input = lock ? s.point : s.spine;
-        const bool owner = last.player == s.player && last.vis == s.vis &&
-                           last.walk == s.walk && last.body == s.body && locked == lock;
-        const bool repeat = owner && last.tick == s.tick;
+        const unsigned ticks = s.tick - last.tick;
+        const bool repeat = ticks == 0;
         const float dx = s.root[0] - last.root[0], dz = s.root[2] - last.root[2], dy = s.root[1] - last.root[1];
         const float travel2 = dx*dx + dz*dz;
-        const float maxTravel = 0.16f + s.dt * 14.0f;
-        bool same = owner && (repeat || s.tick == last.tick + 1) &&
-                    std::fabs(dy) <= 0.26f && travel2 <= maxTravel * maxTravel;
+        const float maxTravel = 0.16f + s.dt * 14.0f * (ticks > 1 ? ticks : 1);
+        if (!last.player) { event = "initial"; }
+        else if (last.player != s.player || last.vis != s.vis) { event = "player-changed"; }
+        else if (last.walk != s.walk || last.body != s.body) { event = "walk-body-changed"; }
+        else if (locked != lock) { event = "mode-changed"; }
+        else if ((lock && !recent(s)) || (!lock && ticks > 1)) { event = "tick-gap"; }
+        else if (std::fabs(dy) > 0.26f) { event = "height-jump"; }
+        else if (travel2 > maxTravel * maxTravel) { event = "position-jump"; }
         for (int i = 0; i < 3; ++i) {
             if (!(std::fabs(s.spine[i]) <= 3) || !std::isfinite(s.root[i]) ||
                 !(std::fabs(input[i]) <= 3) || (lock && std::fabs(input[i] - s.spine[i]) > 0.55f)) {
-                *this = {};
+                interrupt(s, "invalid-pose");
                 return {};
             }
             // Check the unpitched component only. The two eye samples can
             // legitimately differ by the full pitch lever in the same tick.
-            same = same && (repeat || std::fabs(s.spine[i] - last.spine[i]) < 0.14f);
+            if (!event && !repeat && std::fabs(s.spine[i] - last.spine[i]) >= 0.14f) {
+                event = "spine-jump";
+            }
         }
-        seeded = !same;
+        seeded = event != nullptr;
         if (seeded) {
             last = s;
             locked = lock;
             output = {};
             for (int i = 0; i < 3; ++i) { center[i] = input[i]; }
-            stairs = 0;
+            stairs = returnTime = 0;
+            paused = nullptr;
             return {};
         }
         if (repeat && !lock) { return output; }
+        if (paused) {
+            // Start where the unfiltered camera is now and ease only the
+            // change of reference. This still cancels fresh bob on every
+            // write, without filtering physical rotation, tracking or travel.
+            for (int i = 0; i < 3; ++i) { returnOffset[i] = input[i] - center[i]; }
+            returnTime = 0.10f;
+            resumed = true;
+            event = paused;
+            paused = nullptr;
+        } else if (!repeat) {
+            returnTime = Limit(returnTime - s.dt, 0, 0.10f);
+            if (ticks > 1) { resumed = true; event = "skipped-ticks"; stairs = 0; }
+        }
+        const float t = returnTime / 0.10f;
+        const float blend = t*t*(3.0f - 2.0f*t);
         const float gain = Percent(cfg.strength);
         // A lock keeps the first valid point through idle, walk, sprint
         // and stopping. No time integration or catch-up toward a breathing
@@ -116,7 +176,7 @@ struct GroundFilter {
         const float decay = lock ? 1.0f : std::exp(-s.dt / (s.moving ? 0.24f : 0.045f));
         float length2 = 0;
         for (int i = 0; i < 3; ++i) {
-            float residual = (center[i] - input[i]) * decay;
+            float residual = (center[i] - input[i] + returnOffset[i]*blend) * decay;
             if (!lock) {
                 center[i] = input[i] + residual;
                 const float cap = i == 1 ? 0.05f : 0.035f;
@@ -141,7 +201,7 @@ struct GroundFilter {
         last = s;
         // Only abrupt grounded height impulses count. Don't integrate smooth
         // ramp travel, horizontal motion, or an elevator moving at rest.
-        const bool impulse = s.moving && travel2 > 0.000001f && std::fabs(dy) >= 0.035f &&
+        const bool impulse = !resumed && s.moving && travel2 > 0.000001f && std::fabs(dy) >= 0.035f &&
                              dy*dy > 0.36f * travel2;
         stairs = cfg.stairs ? Limit((stairs - (impulse ? dy : 0)) * std::exp(-s.dt / 0.080f), -0.08f, 0.08f) : 0;
         output.stepY = gain * stairs;

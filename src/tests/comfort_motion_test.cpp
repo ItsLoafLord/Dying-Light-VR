@@ -1,5 +1,6 @@
 #include "comfort_motion.h"
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 using namespace dlvr::physical;
 
@@ -162,6 +163,83 @@ static void animation_lock(int hz)
     CHECK(filter.update(s, cfg).local[0] == 0 && !filter.last.player);
 }
 
+static void continuity(int hz)
+{
+    Settings cfg;
+    GroundFilter f;
+    Sample s;
+    s.player = 1; s.vis = 2; s.walk = 3; s.body = 4;
+    s.dt = 1.0f / hz;
+    s.moving = true;
+    s.spine[1] = 1.38f; s.point[1] = 1.52f;
+    auto step = [&](unsigned n = 1) {
+        s.tick += n;
+        s.stampMs = 5000 + (1000ull * s.tick) / hz;
+        s.root[2] += 7.0f*s.dt*n;
+    };
+    step(); f.update(s, cfg);
+    CHECK(f.seeded);
+    step(); s.point[1] += 0.04f;
+    CHECK(closeEnough(f.update(s, cfg).local[1], -0.04f));
+    // Two missed updates without any unfiltered writes. Keep the original
+    // reference even at running speed, and don't treat the gap as stairs.
+    step(3);
+    s.root[1] += 0.1f;
+    auto d = f.update(s, cfg);
+    CHECK(f.resumed && !f.seeded && d.stepY == 0 && closeEnough(d.local[1], -0.04f));
+    step();
+    f.interrupt(s, "walk-state-0x2", true);
+    f.interrupt(s, "walk-state-0x2", true);
+    CHECK(f.paused && f.last.player == s.player && f.output.local[1] == 0);
+    step();
+    s.point[1] = 1.58f;
+    s.root[1] += 0.12f;
+    d = f.update(s, cfg);
+    CHECK(f.resumed && !f.seeded && !f.paused && d.stepY == 0 && closeEnough(d.local[1], 0));
+    CHECK(std::strcmp(f.event, "walk-state-0x2") == 0);
+    // Both eye writes share the same eased target despite breathing and
+    // pitch. No overshoot, permanent drift or double integration.
+    float prior = 1.58f;
+    for (int i = 0; i < hz/4; ++i) {
+        step();
+        s.point[1] = 1.52f + 0.04f*std::sin(25*s.dt*i);
+        d = f.update(s, cfg);
+        const float view = s.point[1] + d.local[1];
+        CHECK(!f.resumed && !f.seeded && view <= prior+0.00001f && view >= 1.51999f);
+        CHECK(prior - view <= 0.91f*s.dt);
+        s.point[1] -= 0.026f;
+        CHECK(closeEnough(s.point[1] + f.update(s, cfg).local[1], view));
+        prior = view;
+    }
+    CHECK(closeEnough(prior, 1.52f));
+
+    // A blocked read cannot renew its own timeout, even with a frozen tick.
+    for (int i = 1; i <= 10; ++i) {
+        s.stampMs += 10;
+        f.interrupt(s, "eye-read", true);
+        CHECK(f.paused && f.last.player);
+    }
+    ++s.stampMs;
+    f.interrupt(s, "eye-read", true);
+    CHECK(!f.last.player && !f.paused && std::strcmp(f.event, "grace-expired") == 0);
+    step(hz); f.update(s, cfg); CHECK(f.seeded);
+    step(); f.interrupt(s, "crouch"); CHECK(!f.last.player);
+    step(); f.update(s, cfg); CHECK(f.seeded);
+    step(); f.interrupt(s, "spine-read", true); ++s.body;
+    step(); f.update(s, cfg);
+    CHECK(f.seeded && !f.resumed && std::strcmp(f.event, "walk-body-changed") == 0);
+    step(); f.interrupt(s, "eye-read", true);
+    step(); s.root[0] += 3; f.update(s, cfg);
+    CHECK(f.seeded && std::strcmp(f.event, "position-jump") == 0);
+    step(hz); f.update(s, cfg); CHECK(f.seeded && std::strcmp(f.event, "tick-gap") == 0);
+    step(); ++s.player; f.interrupt(s, "position-read", true);
+    CHECK(!f.paused && !f.last.player);
+    cfg.lockAnimation = false;
+    step(); f.update(s, cfg);
+    step(); f.interrupt(s, "eye-read", true);
+    CHECK(!f.last.player);
+}
+
 static void yaw()
 {
     Settings cfg;
@@ -191,11 +269,12 @@ static void yaw()
 
 int main()
 {
+    CHECK(tuning.directionDeg == 5);
     CHECK(tuning.standMs == 120 && tuning.walkMs == 80 && tuning.sprintMs == 60 && tuning.straightDeg == 8);
     CHECK(tuning.strength == 100 && !tuning.allowRotation && tuning.stairs && !tuning.bob && !tuning.sway);
     stick();
     const int rates[] = { 60, 72, 80, 90, 120, 144 };
-    for (const int hz : rates) { ground(1.0f / hz); animation_lock(hz); }
+    for (const int hz : rates) { ground(1.0f / hz); animation_lock(hz); continuity(hz); }
     yaw();
-    std::puts("Build 05 camera lock, dual camera writes, 60-144 Hz, motion and yaw tests passed");
+    std::puts("Build 07 camera lock, recovery, dual camera writes, 60-144 Hz, motion and yaw tests passed");
 }

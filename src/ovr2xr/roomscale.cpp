@@ -68,8 +68,8 @@ bool DiagRoomscaleProbe = false;
 //      passes every step straight through and the drift bleed (roomscale_bleed_mps) runs instead. HEADSET. DEFAULT ON 2026-10-27 -
 //      Tier A (Jay verified: run 4 "View stayed on my body, stick walking felt normal"; ticked "Roomscale" at session end).
 bool  RoomscaleEnable = true;
-bool  ComfortBodyLock = false;
-int   ComfortBodyLockLeanCm = roomscale::kBodyLockMaxCm;
+bool  ComfortBodyLock = true;
+int   ComfortBodyLockLeanCm = 1;
 // [DEP: roomscale_lean_max_m] required-for=how far the view may lean past a body that cannot follow (a wall, a stand-down state)
 //      before the rest is absorbed into the origin (RoomscaleLeanMaxM; Jay: "That's correct" to the wall rule). tree=INERT at
 //      roomscale_enable=0. Tier D.
@@ -668,16 +668,25 @@ bool RoomscaleOnFoot(int group) { return (group >= 0 && group <= 6) || group == 
 
 // A read-only sample of the local walk body. Avoid a stale probe, including
 // when the player has switched roomscale off in the menu.
-bool RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3])
+GroundIssue RoomscaleGroundSample(uintptr_t owner, uintptr_t& full, uintptr_t& body, float world[3])
 {
     uintptr_t player = 0;
     int group = -1;
     unsigned char blocked = 0, locked = 0, disabled = 0;
     unsigned short state = 0;
-    return RoomscaleResolvePlayerWalk(player, full, body, group) && player == owner && RoomscaleOnFoot(group) &&
-           RdB(full + 0x7E8, &blocked) && !blocked && RdB(full + 0x850, &locked) && !locked &&
-           RdB(full + 0x2B1, &disabled) && !disabled && RdW(full + 0x9C0, &state) && !(state & 2u) &&
-           CallWorldPos(reinterpret_cast<void*>(player + 0x18), world);
+    if (!RoomscaleResolvePlayerWalk(player, full, body, group)) { return {"walk-read", true}; }
+    if (player != owner) { return {"walk-owner"}; }
+    if (!RoomscaleOnFoot(group)) { return {"controller-group"}; }
+    if (!RdB(full + 0x7E8, &blocked)) { return {"move-flag-read", true}; }
+    if (blocked) { return {"move-by-position"}; }
+    if (!RdB(full + 0x850, &locked)) { return {"lock-read", true}; }
+    if (locked) { return {"walk-locked"}; }
+    if (!RdB(full + 0x2B1, &disabled)) { return {"physics-read", true}; }
+    if (disabled) { return {"physics-disabled"}; }
+    if (!RdW(full + 0x9C0, &state)) { return {"walk-state-read", true}; }
+    if (state & 2u) { return {"walk-state-0x2", true}; }
+    if (!CallWorldPos(reinterpret_cast<void*>(player + 0x18), world)) { return {"position-read", true}; }
+    return {};
 }
 
 void RoomscaleTakeMoved(float* wx, float* wz)

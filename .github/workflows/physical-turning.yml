@@ -1,4 +1,4 @@
-name: Physical turning 1.2.7 Build 06
+name: Physical turning 1.2.7 Build 07
 on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
@@ -22,12 +22,12 @@ jobs:
       - name: Compile Windows installer
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build06.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build06.cs physical\Installer.cs
-      - name: Test standing turns, grabs, camera lock, movement, recentering and crouch
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build07.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build07.cs physical\Installer.cs
+      - name: Test travel heading, turns, grabs, camera continuity, recentering and crouch
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          for %%T in (headfollow_logic comfort_motion rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
+          for %%T in (headfollow_logic movement_direction comfort_motion rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
             cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
             %%T.exe || exit /b 1
           )
@@ -68,7 +68,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
-      - name: Verify standing controls, camera lock, visibility and saving zero with the launcher settings code
+      - name: Verify VR Comfort defaults, live controls, visibility and saved zero values
         shell: cmd
         run: body_lock_schema_test.exe physical-build\launcher_schema.json
       - name: Test the compiled window, installation, upgrades and rollback
@@ -80,6 +80,6 @@ jobs:
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build06-StandingTurn-Win64
+          name: DyingLightVR-1.2.7-Build07-Corridor-Win64
           path: physical-build/
           if-no-files-found: error

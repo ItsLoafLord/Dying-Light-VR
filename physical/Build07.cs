@@ -7,6 +7,7 @@ using System.Windows.Forms;
 internal sealed class BuildWindow : Form
 {
     private readonly Installer installer;
+    private readonly CheckBox movementDefaults = new CheckBox();
     private readonly Label status = new Label();
     private readonly Panel actions = new Panel();
     private bool busy;
@@ -38,33 +39,40 @@ internal sealed class BuildWindow : Form
     internal BuildWindow(Installer program)
     {
         installer = program;
-        Text = "Dying Light VR   /   Build 06";
+        Text = "Dying Light VR   /   Build 07";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        ClientSize = new Size(588, 454);
+        ClientSize = new Size(588, 522);
         Font = new Font("Segoe UI", 10);
         BackColor = Color.White;
-        actions.Bounds = new Rectangle(0, 0, 588, 370);
+        actions.Bounds = new Rectangle(0, 0, 588, 438);
         Controls.Add(actions);
 
         Section("First time on this PC", 16);
         Row("Set up 1.2.7", "Download and verify the official files, then open the launcher. Choose Install.", 49, Prepare);
-        Section("Already have 1.2.7 or Builds 01 to 05", 111);
-        Row("Apply Build 06", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 144,
+        Section("Already have 1.2.7 or Builds 01 to 06", 111);
+        movementDefaults.Text = "Use Build 07 movement defaults";
+        movementDefaults.Bounds = new Rectangle(22, 140, 540, 26);
+        actions.Controls.Add(movementDefaults);
+        actions.Controls.Add(new Label {
+            Text = "Reset standing, walking, sprint and direction settings. Enable Body Lock at 1 cm. Leave unchecked to keep saved values.",
+            Bounds = new Rectangle(42, 168, 527, 44)
+        });
+        Row("Apply Build 07", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 212,
             delegate { Change(false); });
-        Row("Open launcher", "Choose Launch in VR or Launch Flat. Skip Repair and Update to keep Build 06.", 200,
+        Row("Open launcher", "Choose Launch in VR or Launch Flat. Skip Repair and Update to keep Build 07.", 268,
             delegate { try { installer.OpenLauncher(); } catch (Exception ex) { ShowError(ex); } });
-        Section("Rollback", 263);
-        Row("Restore 1.2.7", "Restore the files, settings and controls saved before the first patch.", 295,
+        Section("Rollback", 331);
+        Row("Restore 1.2.7", "Restore the files, settings and controls saved before the first patch.", 363,
             delegate { Change(true); });
-        status.Bounds = new Rectangle(0, 370, 588, 84);
+        status.Bounds = new Rectangle(0, 438, 588, 84);
         status.Padding = new Padding(22, 5, 22, 5);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.BackColor = Color.FromArgb(232, 240, 248);
-        status.Text = "For VR, run the official 1.2.7 version once before applying Build 06. A friend playing on a monitor only needs 1.2.7 and Launch Flat.";
+        status.Text = "For VR, run the official 1.2.7 version once before applying Build 07. A friend playing on a monitor only needs 1.2.7 and Launch Flat.";
         Controls.Add(status);
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
@@ -91,7 +99,7 @@ internal sealed class BuildWindow : Form
             var progress = new Progress<string>(text => status.Text = text);
             await Task.Run(() => installer.Prepare(((IProgress<string>)progress).Report));
             installer.OpenLauncher();
-            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 06 here.";
+            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 07 here.";
         }
         catch (Exception ex) { ShowError(ex); }
         finally { Working(false); }
@@ -113,7 +121,9 @@ internal sealed class BuildWindow : Form
             Working(true);
             try {
                 status.Text = "Checking the selected installation and backup...";
-                status.Text = await Task.Run(() => installer.Apply(root, restore));
+                bool useDefaults = !restore && movementDefaults.Checked;
+                status.Text = await Task.Run(() => installer.Apply(root, restore, useDefaults));
+                movementDefaults.Checked = false;
             }
             catch (Exception ex) { ShowError(ex); }
             finally { Working(false); }
@@ -129,8 +139,8 @@ internal sealed class BuildWindow : Form
                 program.Prepare(Console.WriteLine);
                 return 0;
             }
-            if (args.Length == 2 && (args[0] == "--install" || args[0] == "--restore")) {
-                string result = program.Apply(args[1], args[0] == "--restore");
+            if (args.Length == 2 && (args[0] == "--install" || args[0] == "--install-defaults" || args[0] == "--restore")) {
+                string result = program.Apply(args[1], args[0] == "--restore", args[0] == "--install-defaults");
                 Console.WriteLine(result);
                 return 0;
             }
@@ -146,7 +156,7 @@ internal sealed class BuildWindow : Form
             return 0;
         }
         catch (Exception ex) {
-            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 06", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 07", MessageBoxButtons.OK, MessageBoxIcon.Error);
             else Console.Error.WriteLine(ex.Message);
             return 1;
         }
