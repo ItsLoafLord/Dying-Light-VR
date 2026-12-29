@@ -77,7 +77,8 @@ struct GroundFilter {
 
     // A missed read must never extend the lifetime of the reference. Age
     // is measured from the last validated tick, even on a second eye write.
-    static constexpr unsigned graceMs = 100;
+    // At 72 Hz, ten missing ticks put valid samples 153 ms apart.
+    static constexpr unsigned graceMs = 160;
     const char* paused = nullptr;
     const char* event = nullptr;
     float returnOffset[3]{}, returnTime = 0;
@@ -87,7 +88,7 @@ struct GroundFilter {
     {
         const unsigned ticks = s.tick - last.tick; // including counter wrap
         return s.stampMs - last.stampMs <= graceMs &&
-               ticks <= 32 && ticks * last.dt <= 0.10001f;
+               ticks <= 32 && ticks * last.dt <= graceMs * 0.001f + 0.00001f;
     }
 
     // Return no correction while the native camera is in control. Keep only
@@ -123,7 +124,11 @@ struct GroundFilter {
         const bool repeat = ticks == 0;
         const float dx = s.root[0] - last.root[0], dz = s.root[2] - last.root[2], dy = s.root[1] - last.root[1];
         const float travel2 = dx*dx + dz*dz;
-        const float maxTravel = 0.16f + s.dt * 14.0f * (ticks > 1 ? ticks : 1);
+        // Permit normal running distance during a short gap, but don't use
+        // a single long frame to waive the teleport guard or widen it at rest.
+        const float travelDt = ticks > 1 && (s.moving || last.moving)
+            ? Limit(last.dt * ticks, 0, graceMs * 0.001f) : s.dt;
+        const float maxTravel = 0.16f + travelDt * 14.0f;
         if (!last.player) { event = "initial"; }
         else if (last.player != s.player || last.vis != s.vis) { event = "player-changed"; }
         else if (last.walk != s.walk || last.body != s.body) { event = "walk-body-changed"; }

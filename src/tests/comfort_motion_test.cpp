@@ -213,8 +213,23 @@ static void continuity(int hz)
     }
     CHECK(closeEnough(prior, 1.52f));
 
+    // At 72 Hz an interval with 20 denied writes could contain ten
+    // consecutive misses. Exercise this worst case and the first gap over
+    // budget at every rate. The true grouping is unknown in the old logs.
+    const unsigned ticksInWindow = (GroundFilter::graceMs * hz) / 1000;
+    if (hz == 72) { CHECK(ticksInWindow == 11); }
+    for (unsigned i = 1; i < ticksInWindow; ++i) {
+        step();
+        f.interrupt(s, "walk-state-0x2", true);
+        f.interrupt(s, "walk-state-0x2", true);
+        CHECK(f.paused && f.last.player && f.output.local[1] == 0);
+    }
+    step(); s.point[1] = 1.49f; f.update(s, cfg);
+    CHECK(f.resumed && !f.seeded && closeEnough(f.center[1], 1.52f));
+    step(ticksInWindow + 1); f.update(s, cfg);
+    CHECK(f.seeded && !f.resumed && std::strcmp(f.event, "tick-gap") == 0);
     // A blocked read cannot renew its own timeout, even with a frozen tick.
-    for (int i = 1; i <= 10; ++i) {
+    for (unsigned i = 0; i < GroundFilter::graceMs; i += 10) {
         s.stampMs += 10;
         f.interrupt(s, "eye-read", true);
         CHECK(f.paused && f.last.player);
