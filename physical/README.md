@@ -4,7 +4,7 @@ Unofficial Windows x64 VR layer for physical turning. The ZIP includes the origi
 
 ## New in Build 09
 
-- **Unified body heading** aligns holsters with the body while empty-handed. **Weapon body follow** does the same with either item slot occupied. Extend the weapon arm or support a weapon with the other hand without waiting for both hands to confirm a turn. Switching either option off restores the original holster estimate for that condition.
+- **Unified body heading** aligns holsters with the body while empty-handed. **Weapon body follow** does the same while carrying an item in either hand. Fists count as empty. Both the displayed rings and grab zones stay at the calibrated angle while these options are active. Extend the weapon arm or support a weapon with the other hand without waiting for both hands to confirm a turn. Switching either option off restores the original holster estimate for that condition.
 - **Look-down stabilization** starts at 55° below level. As you look down, the mod uses the headset’s right axis to stabilize body and travel direction. The full headset rotation still reaches your view. Use 0° to compare.
 - **Independent eye position** subtracts the animated portion of each camera write while retaining the current headset position and neck arc. It uses **Camera animation lock**. With Body Lock off and Roomscale walking on, the earlier camera lock remains active to preserve physical steps.
 - **Camera lock continuity** keeps correcting current poses through short walk-state changes on level ground. It requires valid player, walk, camera and position data. The default window is 80 ms. Zero restores the earlier pause behavior.

@@ -35,6 +35,7 @@ internal sealed class Installer
         public string build06 { get; set; }
         public string build07 { get; set; }
         public string build08 { get; set; }
+        public string preview09 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -224,8 +225,9 @@ internal sealed class Installer
         bool is06 = Equal(current, meta.build06);
         bool is07 = Equal(current, meta.build07);
         bool is08 = Equal(current, meta.build08);
+        bool preview09 = Equal(current, meta.preview09);
         bool is09 = Equal(current, meta.layer);
-        bool prior = is02 || is03 || is04 || is05 || is06 || is07 || is08;
+        bool prior = is02 || is03 || is04 || is05 || is06 || is07 || is08 || preview09;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
@@ -262,7 +264,7 @@ internal sealed class Installer
             return "Build 09 movement defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
-        string previous = is09 ? "09" : is08 ? "08" : is07 ? "07" : is06 ? "06" : is05 ? "05" : is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
+        string previous = (is09 || preview09) ? "09" : is08 ? "08" : is07 ? "07" : is06 ? "06" : is05 ? "05" : is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
         var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-" + previous + "-" + stamp) : backup;
         Snapshot(root, snapshot, current);
         try

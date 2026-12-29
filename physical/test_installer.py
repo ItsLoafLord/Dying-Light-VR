@@ -109,7 +109,7 @@ def profile():
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
     # Recognize every previous package, including the script-free installer refresh.
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09'):
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
         write(manifest, json.dumps(meta))
@@ -153,7 +153,7 @@ def profile():
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 to 08 upgrades, movement defaults, saved settings, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01 to 08 and early 09 upgrades, movement defaults, saved settings, idempotency and restore passed.')
 
 
 def launcher():

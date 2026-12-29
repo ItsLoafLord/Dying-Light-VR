@@ -273,6 +273,7 @@ int BodyOfPlace(int placeZone)
 struct BodyFrame {
     double            lastS = -1.0;
     holster::Facing   facing;
+    bool              shared = false; // freeze this selection during manual placement
     holster::Latch    latch[kZoneCount];
     holster::Vec3     anchor[kZoneCount] = {};
     bool              anchorOk[kZoneCount] = {};
@@ -326,6 +327,7 @@ volatile LONG g_placing = 0;
 
 // What HolsterZoneLocal reads (other threads): written once per BodyFrameUpdate under the exclusive lock.
 struct BodySnap {
+    bool           shared = false;
     double         atS = -1.0;
     float          yaw = 0.0f;
     bool           latched[kZoneCount] = {};
@@ -349,6 +351,7 @@ double NowS()
 void BodyFrameClear(BodyFrame& b)
 {
     holster::FacingReset(b.facing);
+    b.shared = false;
     for (int z = 0; z < kZoneCount; ++z) { b.latch[z] = holster::Latch{}; }
     b.hip = holster::HipPoint{};
     b.hipAnchorOk = false;
@@ -359,6 +362,7 @@ void SnapPublish(const BodyFrame& b, double now, bool valid)
     AcquireSRWLockExclusive(&g_snapLock);
     g_snap.atS = valid ? now : -1.0;
     g_snap.yaw = b.facing.yaw;
+    g_snap.shared = b.shared;
     for (int z = 0; z < kZoneCount; ++z) {
         g_snap.latched[z] = b.latch[z].have;
         g_snap.eyeFromAnchor[z] = b.latch[z].eyeFromAnchor;
@@ -371,7 +375,7 @@ void SnapPublish(const BodyFrame& b, double now, bool valid)
 }
 
 // The zone's offset from the frame as it stood (body-locked when anchored and latched, else head-relative) - no counting.
-// Direction-free (2026-11-20, trace 20261120_1400): the body frame is turned round the anchor's axis to the hand's bearing
+// Legacy direction-free mode turns the body frame round the anchor axis to the hand bearing
 // (holster::AlignYawToHand with latch + centre), so the zone is a ring - height and distance from the axis only. frontExclude (the
 // right shoulder): a hand in front of the face (InFrontOfFace, +-60 deg of the head's yaw) is put 100 m away - never in the zone.
 holster::Vec3 ZoneLocalNoCount(const BodyFrame& b, int zone, const holster::Vec3& eye, float headYaw, const holster::Vec3& palm,
@@ -379,7 +383,7 @@ holster::Vec3 ZoneLocalNoCount(const BodyFrame& b, int zone, const holster::Vec3
 {
     if (b.anchorOk[zone] && b.latch[zone].have) {
         const holster::Vec3& L = b.latch[zone].eyeFromAnchor;
-        const float y = holster::AlignYawToHand(b.anchor[zone], { L.x + centre.x, L.y + centre.y, L.z + centre.z }, palm, b.facing.yaw);
+        const float y = holster::ZoneYaw(b.shared, b.anchor[zone], { L.x + centre.x, L.y + centre.y, L.z + centre.z }, palm, b.facing.yaw);
         holster::Vec3 local = holster::LocalOffsetYaw(holster::VirtualHead(b.anchor[zone], y, b.latch[zone]), y, palm);
         if (frontExclude && holster::InFrontOfFace(b.neckNow, headYaw, palm, holster::kShoulderFrontR)) { local.z += 100.0f; }
         return local;
@@ -767,14 +771,29 @@ void BodyFrameUpdate()
         }
     }
     const bool wasFollowing = b.facing.following;
-    const bool armed = HeldItemNow(0, nullptr, 0) || HeldItemNow(1, nullptr, 0);
+    const bool armed = (HeldItemNow(0, nullptr, 0) && !RigHeldFists(0)) ||
+                       (HeldItemNow(1, nullptr, 0) && !RigHeldFists(1));
+    const bool placing = g_placing != 0;
+    const bool previouslyShared = b.shared;
     float applied = 0;
-    if (ComfortHolsterHeading(armed, g_placing != 0, applied)) {
+    if (placing && b.shared) {
+        b.lastWhy = holster::FacingWhy::Frozen;
+    } else if (ComfortHolsterHeading(armed, placing, applied)) {
+        b.shared = true;
         holster::FollowApplied(b.facing, applied, now);
         b.lastWhy = holster::FacingWhy::Drift;
     } else {
-        b.lastWhy = holster::FacingStepV2(b.facing, neck, l, r, lOk, rOk, headYaw, headPitch, zoneFreeze, g_placing != 0, squeezed, now,
+        b.shared = false;
+        b.lastWhy = holster::FacingStepV2(b.facing, neck, l, r, lOk, rOk, headYaw, headPitch, zoneFreeze, placing, squeezed, now,
                                          dt, b.posture.standing);
+    }
+    static int lastArmed = -1;
+    static unsigned headingChanges = 0;
+    if ((previouslyShared != b.shared || lastArmed != static_cast<int>(armed)) && headingChanges < 200) {
+        ++headingChanges;
+        lastArmed = static_cast<int>(armed);
+        LOG("[HOLSTERBODY] heading=%s armed=%d yaw=%.1f head=%.1f",
+            b.shared ? "body" : "legacy", lastArmed, b.facing.yaw * 57.2957795f, headYaw * 57.2957795f);
     }
     if (b.facing.following && !wasFollowing) {
         const bool byHands = b.facing.lastConfirmed;
@@ -888,9 +907,9 @@ void BodyFrameUpdate()
     if (!b.saidFirst) {
         b.saidFirst = true;
         // [PROBE: HOLSTERBODY] gate=holster_enable,holster_rhip_enable,holster_hip_enable  site=HEADSET  log-only=no
-        LOG("holster: [HOLSTERBODY] FIRST (logged unconditionally) | n (%.1f, %.1f, %.1f) mm | pelvis %s | facing v2 starts at the "
-            "head yaw %+.1f deg: held inside %.0f deg of the head, follows a head held past it for %.1f s only when both hands turn "
-            "with it, held while the head is pitched below -%.0f deg (squared up to the hand line over %.1f s only for hands at rest "
+        LOG("holster: [HOLSTERBODY] FIRST (logged unconditionally) | n (%.1f, %.1f, %.1f) mm | pelvis %s | legacy rules when heading=legacy. Starting "
+            "head yaw %+.1f deg. Legacy band %.0f deg, %.1f s when both hands turn "
+            "with it, look-down hold below -%.0f deg (squared up to the hand line over %.1f s only for hands at rest "
             "%.2f m below the neck) | the hips hang off the hip point | the temple stays head-relative",
             n.x * 1000.0f, n.y * 1000.0f, n.z * 1000.0f, pelPub ? "published" : "NOT published yet", headYaw * 57.2957795f,
             holster::kBandR * 57.2957795f, holster::kBandHoldS, holster::kPitchFreezeR * 57.2957795f, holster::kRestTauS,
@@ -1651,12 +1670,12 @@ bool HolsterZoneLocal(int zone, int caller, const float headPos[3], const float 
         holster::Latch L;
         L.have = true;
         L.eyeFromAnchor = s.eyeFromAnchor[zone];
-        // Direction-free (2026-11-20, trace 20261120_1400): aligned to this hand round the anchor's axis with the published centre;
+        // Only legacy zones align to the hand. Shared zones stay on the published body heading.
         // the right shoulder ignores a hand in front of the face (the swing refusal and the bow quiver stay free there).
         // mirrorX (final review I1, trace 20261120_1510): aligned to the mirrored centre, the one the caller measures against; the
         // front-of-face test is symmetric round the neck and applies to the mirrored shoulder too.
         const holster::Vec3 c{ mirrorX ? -s.centre[zone].x : s.centre[zone].x, s.centre[zone].y, s.centre[zone].z };
-        const float y = holster::AlignYawToHand(an, { L.eyeFromAnchor.x + c.x, L.eyeFromAnchor.y + c.y, L.eyeFromAnchor.z + c.z }, palm,
+        const float y = holster::ZoneYaw(s.shared, an, { L.eyeFromAnchor.x + c.x, L.eyeFromAnchor.y + c.y, L.eyeFromAnchor.z + c.z }, palm,
                                                 s.yaw);
         local = holster::LocalOffsetYaw(holster::VirtualHead(an, y, L), y, palm);
         if (zone == kZoneShoulder &&
@@ -2797,15 +2816,15 @@ PlaceFrame PlaceFrameOf(int zone, const XrPosef& head, bool flipped = false)
         holster::Latch L;
         L.have = true;
         L.eyeFromAnchor = s.eyeFromAnchor[bz];
-        // Direction-free (2026-11-20, trace 20261120_1400): aligned to the zone's OWN hand (the right for the shoulder / right hip, the
+        // Legacy zones are aligned to their own hand (the right for the shoulder / right hip, the
         // left for the left hip / chest) - the sphere, the rings and a placement sit on that hand's side, where the grab measures.
         // No grip pose = the snapshot's yaw (the old frame).
         float y = s.yaw;
         XrPosef gp{};
         const Hand hand = use.hand ? kLeftHand : kRightHand;
-        if (GetControllerGripPose(hand, gp)) {
+        if (!s.shared && GetControllerGripPose(hand, gp)) {
             const holster::Vec3 c = holster::flip::CentreInUse(s.centre[bz], use);
-            y = holster::AlignYawToHand(an, { L.eyeFromAnchor.x + c.x, L.eyeFromAnchor.y + c.y, L.eyeFromAnchor.z + c.z },
+            y = holster::ZoneYaw(s.shared, an, { L.eyeFromAnchor.x + c.x, L.eyeFromAnchor.y + c.y, L.eyeFromAnchor.z + c.z },
                                         { gp.position.x, gp.position.y, gp.position.z }, s.yaw);
         }
         f.origin = holster::VirtualHead(an, y, L);

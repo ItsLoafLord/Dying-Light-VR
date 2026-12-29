@@ -271,6 +271,14 @@ inline float AlignYawToHand(const Vec3& anchor, const Vec3& offsetBody, const Ve
     return WrapPi(handBearing - zoneBearing);
 }
 
+// Polls, other consumers and the overlay all use this same choice.
+// The old ring can follow a reaching hand. A body-fixed zone must stay
+// at its calibrated bearing, including while the other hand swings.
+inline float ZoneYaw(bool shared, const Vec3& anchor, const Vec3& offsetBody, const Vec3& palm, float facing)
+{
+    return shared ? facing : AlignYawToHand(anchor, offsetBody, palm, facing);
+}
+
 // The hand's bearing round the neck's vertical axis lies within halfAngleR of the head's yaw (the space in front of the face). A hand
 // within kAlignMinM of the axis has no bearing: false.
 inline bool InFrontOfFace(const Vec3& neck, float headYaw, const Vec3& palm, float halfAngleR)

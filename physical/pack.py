@@ -141,6 +141,7 @@ manifest = dict(build='09', upstream=pins,
                 build06='60e75fdb068c8f0ea82841a6ed725cb02786c42d457c939c1f6f3cab6fdcaa0c',
                 build07='e619be1ee1751e132326c6a1841e658df45301cece1759600b9ea61c02958294',
                 build08='d085c88e6dd7c68d1bce8e60c65df1c2f9d995504afd38601b749dcc48fe6644',
+                preview09='1b7ff4dfa66213c2560a3bd1899cfdc80fca77d14f26118f390dd5f9e5b5fa80',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

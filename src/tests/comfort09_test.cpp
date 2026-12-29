@@ -79,6 +79,21 @@ static void holsters()
         CHECK(std::fabs(f.yaw/rad-body.yaw)<0.001f && !f.following);
     }
     CHECK(legacy.yaw==0 && std::fabs(f.yaw/rad-90)<0.001f);
+    // At either hip, the centre must stay on the torso as the wrist
+    // moves through the rest of a full circle. Verify legacy fallback too.
+    for (const float side : {-1.f,1.f}) {
+        const holster::Vec3 hip{side*.22f,-.6f,0};
+        for (int deg=-180;deg<=180;deg+=5) {
+            const auto palm=holster::ToWorldYaw(hip,f.yaw+rad*deg);
+            const auto zone=holster::ZoneYaw(true,{},hip,palm,f.yaw);
+            const auto old=holster::ZoneYaw(false,{},hip,palm,f.yaw);
+            CHECK(zone==f.yaw);
+            CHECK(std::fabs(holster::WrapPi(old-f.yaw-rad*deg))<.0001f);
+            auto local=holster::LocalOffsetYaw({},zone,palm);
+            if (deg==0) { CHECK(std::fabs(local.x-hip.x)<.0001f); }
+            if (std::abs(deg)==180) { CHECK(std::fabs(local.x-hip.x)>.4f); }
+        }
+    }
 }
 
 static void anchor(int hz)
