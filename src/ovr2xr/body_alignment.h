@@ -6,13 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 namespace dlvr::alignment {
 
 constexpr float rad = rootyaw::kPi / 180.0f;
 
-// The view and body must agree on a brief loss of walk contact. The
-// camera publishes only its validated contact confidence, never a pose.
+// Identify the exact local walk update shared by camera and body.
 struct Contact {
     uintptr_t owner = 0, vis = 0, walk = 0, body = 0;
     unsigned tick = 0;
@@ -102,57 +102,164 @@ inline bool ClosePose(const float a[12], const float b[12])
     return true;
 }
 
-// A single pelvis edit carries the entire spine and the legs. The three
-// direct children of the spine top holding head/view data counter-rotate.
-// The arm chains remain descendants of the turned shoulder frame.
-enum Slot { Hips, Neck, Eye, Reference, Count };
+// A same-update snapshot of the calibrated eye. Never feed these visual
+// offsets into the headset, the walk controller or either hand target.
+struct Posture {
+    Contact contact{};
+    float eye[3]{}, down = 0, bodyYaw = 0, neckX = 0, neckZ = 0;
+    int centerPct = 0, clearanceCm = 0;
+
+    bool usable(const Contact& live) const
+    {
+        return live.sameRig(contact) && live.tick == contact.tick &&
+               contact.weight > 0 && contact.weight <= 1 && down >= -1 && down <= 1 &&
+               std::isfinite(bodyYaw) && neckX*neckX + neckZ*neckZ <= .09f &&
+               (centerPct > 0 || clearanceCm > 0);
+    }
+};
+
+// The pelvis carries the legs. Bend the chain from hspine to spine3 and
+// counter-rotate at spine3 so shoulder orientation and chest yaw survive.
+enum Slot { Hips, Spine, Chest, Neck, Eye, Reference, Count };
 struct Locals { float m[Count][12]{}; };
 struct Sample {
-    float root[12]{}, chest[12]{}, top[12]{};
+    float root[12]{}, top[12]{}, chestParent[12]{};
     float world[Count][12]{};
 };
 struct Result {
     Locals local{};
     float chest[12]{}, top[12]{}, hips[12]{};
-    float before = 0, turn = 0;
-    bool aligned = false;
+    float before = 0, turn = 0, centerX = 0, centerZ = 0, bend = 0;
+    bool aligned = false, fitted = false;
 };
 
+// Rigidly swing a bone about the pelvis. Rotation acts on all three
+// columns, preserving authored scale and the length of every spine link.
+inline void Swing(float m[12], const float origin[12], const float q[4])
+{
+    for (int i=0; i<4; ++i) {
+        float v[3], u[3];
+        for (int j=0; j<3; ++j) { v[j] = m[4*j+i] - (i==3 ? origin[4*j+3] : 0); }
+        coopik::QRotate(q,v,u);
+        for (int j=0; j<3; ++j) { m[4*j+i] = u[j] + (i==3 ? origin[4*j+3] : 0); }
+    }
+}
+
+inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float strength, Result& out)
+{
+    if (!(strength > 0 && strength <= 1) || !Valid(in.chestParent) ||
+        !NearPivot(in.chestParent,pivot,.8f)) { return false; }
+    const float height = p.eye[1]-out.hips[7];
+    const float dx = p.eye[0]-out.chest[3], dz = p.eye[2]-out.chest[11];
+    if (!(height > .25f && height < 1.2f && dx*dx+dz*dz < .65f*.65f)) { return false; }
+
+    // The horizontal neck reference stays in playspace as the body
+    // turns. Move the hips by only that component, never by the raw HMD
+    // position. Column 1 faces left. Forward is (-left.z, 0, left.x).
+    const float len = std::hypot(out.chest[1],out.chest[9]);
+    const float lx=out.chest[1]/len, lz=out.chest[9]/len;
+    const float s=std::sin(p.bodyYaw), c=std::cos(p.bodyYaw);
+    const float scale = strength * (p.centerPct > 100 ? 1.f : p.centerPct > 0 ? p.centerPct*.01f : 0);
+    const float left = (p.neckX*c - p.neckZ*s)*scale;
+    const float forward = (p.neckX*s + p.neckZ*c)*scale;
+    const float radius = std::hypot(left,forward);
+    const float cap = radius > .10f ? .10f/radius : 1.f;
+    const float x = (left*lx-forward*lz)*cap, z = (left*lz+forward*lx)*cap;
+
+    // Ease in between 20 and 45 degrees below level. Only push the
+    // chest away while it intrudes. Preserve the existing arm reach as
+    // far as possible and retain the animated sideways stride.
+    float t = (p.down-std::sin(20*rad))/(std::sin(45*rad)-std::sin(20*rad));
+    t = t<0 ? 0 : t>1 ? 1 : t;
+    const float gap = -dx*lz + dz*lx;
+    const float target = p.clearanceCm > 25 ? .25f : p.clearanceCm*.01f;
+    const float back = target>0 && gap<target ? (target-gap)*strength*t*t*(3-2*t) : 0;
+    if (std::fabs(x)+std::fabs(z)+back < .0001f) { return false; }
+
+    // Aim from the shifted hips to the original chest position, with
+    // extra clearance only if needed. Preserve the hip-to-chest length.
+    float from[3];
+    for (int j=0; j<3; ++j) { from[j]=out.chest[4*j+3]-out.hips[4*j+3]; }
+    const float length = coopik::Len3(from);
+    if (!(length > .3f && length < .8f && from[1] > .25f)) { return false; }
+    float to[] = {from[0]+back*lz-x,0,from[2]-back*lx-z};
+    const float vertical2 = length*length-to[0]*to[0]-to[2]*to[2];
+    to[1] = std::sqrt(vertical2 > 0 ? vertical2 : 0);
+    if (!coopik::Norm3(from) || !coopik::Norm3(to)) { return false; }
+    float axis[3];
+    coopik::Cross3(from,to,axis);
+    float angle = std::atan2(coopik::Len3(axis),coopik::Dot3(from,to));
+    if (angle > 25*rad) { angle = 25*rad; }
+    const float k = coopik::Norm3(axis) ? std::sin(angle*.5f) : 0;
+    const float q[] = {axis[0]*k,axis[1]*k,axis[2]*k,std::cos(angle*.5f)};
+
+    float spine[12], parent[12], chest[12];
+    std::memcpy(spine,in.world[Spine],sizeof spine);
+    std::memcpy(parent,in.chestParent,sizeof parent);
+    std::memcpy(chest,out.chest,sizeof chest);
+    Turn(spine,pivot,out.turn);
+    Turn(parent,pivot,out.turn);
+    for (float* bone : {spine,parent,chest}) {
+        Swing(bone,out.hips,q);
+        bone[3]+=x;
+        bone[11]+=z;
+    }
+    out.hips[3]+=x;
+    out.hips[11]+=z;
+    for (int j=3; j<12; j+=4) {
+        out.top[j]+=chest[j]-out.chest[j];
+        out.chest[j]=chest[j];
+    }
+    out.centerX=x;
+    out.centerZ=z;
+    out.bend=angle;
+    return coopik::LocalFromWorld(out.hips,spine,out.local.m[Spine]) &&
+           coopik::LocalFromWorld(parent,out.chest,out.local.m[Chest]);
+}
+
 inline bool Prepare(const Sample& in, const float pivot[3], int column, float target,
-                    int pct, Result& out, float gain = 1)
+                    int pct, Result& out, float gain = 1, const Posture* posture = nullptr, Contact live = {})
 {
     out = {};
     if (pct <= 0 || !(gain > 0 && gain <= 1) || column < 0 || column > 2 || !Valid(in.root) || !Valid(in.top) ||
-        !Valid(in.chest) || !NearPivot(in.root,pivot,0.6f) || !NearPivot(in.chest,pivot,0.75f) ||
+        !Valid(in.world[Chest]) || !NearPivot(in.root,pivot,0.6f) || !NearPivot(in.world[Chest],pivot,0.75f) ||
         !NearPivot(in.top,pivot,0.85f)) { return false; }
     for (const auto& m : in.world) {
         if (!Valid(m) || !NearPivot(m,pivot,1.0f)) { return false; }
     }
-    const float x = in.chest[column], z = in.chest[8+column];
+    const float x = in.world[Chest][column], z = in.world[Chest][8+column];
     if (!(x*x + z*z > 0.0625f)) { return false; }
     out.before = std::atan2(x,z);
     out.turn = Correction(target, out.before, pct) * gain;
-    if (std::fabs(out.turn) < 0.00001f) {
-        out.aligned = std::fabs(std::remainder(target-out.before,2*rootyaw::kPi)) <= 120*rad;
-        return false;
-    }
-    std::memcpy(out.chest,in.chest,sizeof out.chest);
+    if (!(std::fabs(std::remainder(target-out.before,2*rootyaw::kPi)) <= 120*rad)) { return false; }
+    std::memcpy(out.chest,in.world[Chest],sizeof out.chest);
     std::memcpy(out.top,in.top,sizeof out.top);
     std::memcpy(out.hips,in.world[Hips],sizeof out.hips);
     Turn(out.chest,pivot,out.turn);
     Turn(out.top,pivot,out.turn);
     Turn(out.hips,pivot,out.turn);
+    if (posture && column == 1 && posture->usable(live)) {
+        const float weight = gain < posture->contact.weight ? gain : posture->contact.weight;
+        Result candidate = out;
+        if (Fit(in,pivot,*posture,weight*(pct >= 100 ? 1.f : pct*.01f),candidate)) {
+            out = candidate;
+            out.fitted = true;
+        }
+    }
+    if (!out.fitted && std::fabs(out.turn) < .00001f) { out.aligned = true; return false; }
     if (!coopik::LocalFromWorld(in.root,out.hips,out.local.m[Hips])) { return false; }
     for (int i = Neck; i < Count; ++i) {
         if (!coopik::LocalFromWorld(out.top,in.world[i],out.local.m[i])) { return false; }
     }
-    for (const auto& m : out.local.m) {
+    for (int i=0; i<Count; ++i) {
+        if (!out.fitted && (i == Spine || i == Chest)) { continue; }
+        const auto& m = out.local.m[i];
         if (!Valid(m) || m[3]*m[3]+m[7]*m[7]+m[11]*m[11] > 1.0f) { return false; }
     }
     return true;
 }
 
-// Cache only the four local edits until the following animation update.
+// Cache only the local edits until the following animation update.
 // Leave a joint alone if the game has already replaced its pose.
 struct Edits {
     Locals original{}, applied{};
@@ -176,12 +283,13 @@ struct Edits {
     }
 
     template<class Write, class Verify>
-    bool commit(const Locals& before, const Locals& after, Write write, Verify verify)
+    bool commit(const Locals& before, const Locals& after, Write write, Verify verify, bool fitted = false)
     {
         if (pending) { return false; }
         original = before;
         applied = after;
         for (int i = 0; i < Count; ++i) {
+            if (!fitted && (i == Spine || i == Chest)) { continue; }
             pending |= 1u << i;
             if (!write(i,applied.m[i])) { break; }
             if (i == Count-1 && verify()) { return true; }

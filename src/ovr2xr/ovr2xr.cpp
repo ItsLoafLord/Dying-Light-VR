@@ -1690,6 +1690,12 @@ const Setting kSettings[] = {
           "Body Alignment Strength", "VR Comfort", "Align your visible body with your turning direction on foot. Start at 100%. Set to 0% for Build 11 behavior. Camera and steering settings stay unchanged."),
     S_INT("comfort_body_alignment_return_ms", dlvr::physical::tuning.alignmentReturnMs, 0, 250,
           "Body alignment recovery (ms)", "VR Comfort", "Ease the visible body back into alignment after climbing or losing ground contact. Zero restores alignment immediately. Normal turns keep their own catch-up speed."),
+    S_BOOL("comfort_direct_pelvis", dlvr::physical::tuning.directPelvis,
+           "Direct pelvis follow", "VR Comfort", "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
+    S_INT("comfort_hip_center_pct", dlvr::physical::tuning.hipCenterPct, 0, 100,
+          "Hip centering (%)", "VR Comfort", "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+    S_INT("comfort_chest_clearance_cm", dlvr::physical::tuning.chestClearanceCm, 0, 25,
+          "Chest clearance (cm)", "VR Comfort", "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
           "Standing deadzone (degrees)", "VR Comfort", "Look around inside this angle. Turn farther and the body catches up completely, even with the stick centered."),
     S_INT("comfort_stand_follow_ms", dlvr::physical::tuning.standMs, 0, 250,
@@ -8880,7 +8886,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME13] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME14] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }
@@ -12320,6 +12326,12 @@ const char* XrSystemNameNow() { return g_xrSystemName; }   // headpose.h (plan 2
 XrVector3f NeckOffsetM()
 {
     return XrVector3f{ HeadNeckPivotXmm * 0.001f, HeadNeckPivotYmm * 0.001f, HeadNeckPivotZmm * 0.001f };
+}
+bool NeckPivotEnabled()
+{
+    if (!HeadNeckPivot || !HeadYawDecoupleActive()) { return false; }
+    const XrVector3f n = NeckOffsetM();
+    return n.x * n.x + n.y * n.y + n.z * n.z <= 0.3f * 0.3f;
 }
 bool HeadYawDecoupleFlipLatched() { return g_headYawDecoupleFlipLatched; }
 bool HeadSampledThisFrame() { return g_headSampled != 0; }

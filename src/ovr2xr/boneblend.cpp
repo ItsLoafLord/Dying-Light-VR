@@ -56,6 +56,7 @@
 #include "comfort_motion.h"
 #include "ground_anchor.h"
 #include "body_alignment.h"
+#include "pelvisturn.h"
 #include "overlay.h"
 #include "calibscreen.h"
 #include "headpose.h"
@@ -19684,11 +19685,14 @@ struct Trace {
     const char* reason = "inactive";
     float before = 0, applied = 0, target = 0, gain = 0;
     bool contactMatched = false;
+    unsigned pelvisCalls = 0, pelvisAllowed = 0, pelvisDirect = 0;
+    float centerX = 0, centerZ = 0, bend = 0;
     int column = -1;
 };
 Aim aim;
 Trace trace;
 void Begin(void* ent);
+bool DirectPelvis(void* ent);
 bool Align(void* ent, TrackingAnchor& anchor);
 } // namespace visiblebody
 
@@ -21432,7 +21436,17 @@ void __fastcall HookTail(void* ent)
     // [LOADBEARING: root yaw hold] BEFORE the engine's player update (BFC170 -> C5FD10 -> slots 341-344) - trace 20261117_1730
     visiblebody::Begin(ent);
     rootyawhold::Hold(ent);
-    g_trueTail(ent);
+    {
+        // The delayed step is decided inside the native animation update.
+        // Never extend the override into the arm solve or another visual.
+        const bool enabled = physical::tuning.directPelvis && physical::tuning.alignmentPct > 0 &&
+                             RigSolveAtTail && g_armed && g_writeArmed && RigArmIk;
+        PelvisTurnScope scope(ent,enabled,visiblebody::DirectPelvis);
+        g_trueTail(ent);
+        visiblebody::trace.pelvisCalls = scope.calls;
+        visiblebody::trace.pelvisAllowed = scope.allowed;
+        visiblebody::trace.pelvisDirect = scope.overridden;
+    }
     // Game-thread acquisition/geometry queries precede this update's arm solve. The motor lives solely
     // in roomscale's existing native walk pre-step; this tail never teleports or changes physics flags.
     ClimbGameTick(ent);
@@ -34676,9 +34690,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION13] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION14] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
-            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME13 in ms");
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME14 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34707,6 +34721,8 @@ void MotionTraceTick()
     const int lowerIds[] = {1,76,81}; // pelvis, left foot, right foot (player_6 keys)
     float lower[3][3]{};
     unsigned lowerMask = 0;
+    float pelvisYaw = 0;
+    bool pelvisYawValid = false;
     const LONG generation = g_emSeq;
     if (ElemMapIsFor(model)) {
         for (int i=0; i<3; ++i) {
@@ -34715,14 +34731,21 @@ void MotionTraceTick()
             if (id < 0 || generation != g_emSeq || !ReadAccessorMtx(g_getWorld,model,id,m) ||
                 !alignment::Valid(m)) { continue; }
             for (int j=0; j<3; ++j) { lower[i][j] = m[4*j+3] - root[4*j+3]; }
+            // The neutral left/right thigh sockets are at +Y/-Y in
+            // pelvis coordinates. Read the lateral axis itself, independent
+            // of the animated distance and crossover between the ankles.
+            if (i == 0 && m[1]*m[1]+m[9]*m[9] > .0625f) {
+                pelvisYaw = atan2f(m[1],m[9])/alignment::rad;
+                pelvisYawValid = true;
+            }
             lowerMask |= 1u << i;
         }
-        if (generation != g_emSeq) { lowerMask = 0; }
+        if (generation != g_emSeq) { lowerMask = 0; pelvisYawValid = false; }
     }
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION13] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION14] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
@@ -34731,7 +34754,8 @@ void MotionTraceTick()
         "duck=%.3f transition=%.3f limited=%d local=%.4f,%.4f,%.4f strideX=%.5f strideZ=%.5f dt=%.5f travel=%d "
         "alignPct=%d align=%s alignCol=%d alignTarget=%.2f alignBefore=%.2f alignApplied=%.2f alignAfter=%.2f "
         "alignGain=%.3f alignContact=%d lowerMask=%u pelvis=%.4f,%.4f,%.4f "
-        "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f",
+        "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f "
+        "pelvisCalls=%u pelvisAllowed=%u pelvisDirect=%u centerX=%.4f centerZ=%.4f bend=%.2f pelvisYawValid=%d pelvisYaw=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34745,7 +34769,9 @@ void MotionTraceTick()
         alignTrace.applied, finalHeading, alignTrace.gain, alignTrace.contactMatched ? 1 : 0, lowerMask,
         lower[0][0],lower[0][1],lower[0][2], lower[1][0],lower[1][1],lower[1][2],
         lower[2][0],lower[2][1],lower[2][2],
-        xrSign * camyaw::follow::g_motionViewYaw, xrSign * camyaw::follow::g_motionSteerYaw);
+        xrSign * camyaw::follow::g_motionViewYaw, xrSign * camyaw::follow::g_motionSteerYaw,
+        alignTrace.pelvisCalls,alignTrace.pelvisAllowed,alignTrace.pelvisDirect,
+        alignTrace.centerX,alignTrace.centerZ,alignTrace.bend,pelvisYawValid ? 1 : 0,pelvisYaw);
 }
 } // namespace playertail
 
@@ -34753,6 +34779,7 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
                    bool faceReady)
 {
     playertail::visiblebody::contact = {};
+    playertail::visiblebody::posture = {};
     static physical::GroundAnchor anchor;
     static physical::GroundFilter legacy, waiting;
     static struct Window {
@@ -34910,6 +34937,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         correction = state.update(s, cfg);
         if (!state.last.player || state.paused) { stopped(); return; }
     }
+    const bool fit = grounded && anchor.ready && anchor.confirmed && anchor.weight > 0 &&
+        ComfortBodyLock && ComfortBodyLockLeanCm == 0 && cfg.alignmentPct > 0 &&
+        (cfg.chestClearanceCm > 0 || cfg.hipCenterPct > 0);
+    float view[3]{};
     const bool trace = cfg.motionTrace && (direct || HtvReadBase(a1, base));
     // Put the residual back in the current yaw frame and use V2L transpose
     // to convert to world space. Steps are already in world vertical metres.
@@ -34920,11 +34951,13 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         if (!HtvV2L(s.player, axis, col)) { skip("axis-transform"); return; }
         if (i == 1 && col[1] < headfollow::kWalkUprightCos) { skip("tilted-root"); return; }
         world[i] = local[0]*col[0] + local[1]*col[1] + local[2]*col[2];
-        if (trace) {
-            auto& tr = g_groundTrace;
-            tr.walk[i] = s.root[i];
-            tr.game[i] = s.root[i] + base[0]*col[0] + base[1]*col[1] + base[2]*col[2];
-            tr.corrected[i] = tr.game[i] + twist[0]*col[0] + twist[1]*col[1] + twist[2]*col[2];
+        if (trace || fit) {
+            const float game = s.root[i] + base[0]*col[0] + base[1]*col[1] + base[2]*col[2];
+            view[i] = game + twist[0]*col[0] + twist[1]*col[1] + twist[2]*col[2];
+            if (trace) {
+                g_groundTrace.walk[i] = s.root[i];
+                g_groundTrace.game[i] = game;
+            }
         }
         const float guard = grounded ? physical::GroundAnchor::worldLimit : (cfg.lockAnimation ? 0.26f : 0.08f);
         if (!(std::fabs(world[i]) < guard)) { skip("correction-limit"); return; }
@@ -34968,12 +35001,28 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     for (int i = 0; i < 3; ++i) {
         d[i] += world[i];
         d1[i] += world[i];
-        if (trace) { g_groundTrace.corrected[i] += d[i]; }
+        if (trace) { g_groundTrace.corrected[i] = view[i]+d[i]; }
     }
     // Both eye writes precede the body solve. Publish only the last
     // validated result, independently of optional movement diagnostics.
     if (grounded && anchor.ready && s.uncertainWalk && anchor.confirmed && anchor.weight > 0) {
         playertail::visiblebody::contact = {s.player,s.vis,s.walk,s.body,s.tick,anchor.weight};
+    }
+    if (fit) {
+        auto& p = playertail::visiblebody::posture;
+        const auto q = LastReportedHead();
+        const float poseWeight = anchor.weight * physical::Percent(cfg.strength) * (1-duck);
+        p.contact = {s.player,s.vis,s.walk,s.body,s.tick,poseWeight};
+        for (int i=0; i<3; ++i) { p.eye[i] = view[i]+d[i]; }
+        p.down = physical::Limit(2*(q.y*q.z-q.w*q.x),-1,1);
+        p.clearanceCm = cfg.chestClearanceCm;
+        if (cfg.hipCenterPct > 0 && NeckPivotEnabled()) {
+            const auto neck = NeckOffsetM();
+            p.neckX = neck.x;
+            p.neckZ = neck.z;
+            p.bodyYaw = (HeadYawDecoupleFlipLatched() ? -1.f : 1.f)*HeadFollowFoldedDeg()*alignment::rad;
+            p.centerPct = cfg.hipCenterPct;
+        }
     }
     if (trace) {
         auto& tr = g_groundTrace;
@@ -35209,7 +35258,12 @@ void EyePointApply(__int64 a1)
         g_htvGCur = camyaw::follow::g_htvValid ? camyaw::follow::g_htvGapDeg : 0.0f;
     }
     // [LOADBEARING: cam_eye_forward] the camera base is moved here (and by cam_eye_arc's term)
-    if (!EpAddLocal(a1, d, loc, &owner, htvL)) { InterlockedIncrement64(&g_epFault); return; }
+    if (!EpAddLocal(a1, d, loc, &owner, htvL)) {
+        playertail::visiblebody::posture = {};
+        playertail::visiblebody::contact = {};
+        InterlockedIncrement64(&g_epFault);
+        return;
+    }
     InterlockedIncrement64(&g_epApplied);
     AcquireSRWLockExclusive(&g_epLock);
     // what the HAND ANCHOR gets: + the hand-twist correction (world), so the hands stay on the controllers (§4, R5)

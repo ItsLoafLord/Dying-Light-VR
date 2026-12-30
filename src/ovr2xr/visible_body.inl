@@ -30,6 +30,8 @@ struct Rig {
             if (E6(p6) < 0 || SafeElemParent(obj,E6(p6)) != E6(7)) { return false; }
         }
         id[ba::Hips] = E6(1);
+        id[ba::Spine] = E6(2);
+        id[ba::Chest] = E6(6);
         id[ba::Neck] = E6(37);
         id[ba::Eye] = E6(8);
         id[ba::Reference] = E6(73);
@@ -59,6 +61,7 @@ struct Rig {
 };
 Rig rig;
 ba::Contact contact;
+ba::Posture posture;
 ba::Continuity continuity;
 
 // Never undo an intervening animation or carry a pose across character
@@ -68,6 +71,7 @@ void Begin(void* ent)
     aim = {};
     trace = {};
     contact = {};
+    posture = {};
     if (!rig.model) { return; }
     if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; return; }
     if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
@@ -77,20 +81,14 @@ void Begin(void* ent)
     }
 }
 
-const char* Apply(void* ent, TrackingAnchor& anchor)
+const char* Blocked(void* ent, uintptr_t& owner)
 {
     namespace follow = camyaw::follow;
-    // Commit the next weight only if the pose is verified or already aligned.
-    auto next = continuity;
-    continuity = {};
-    const int pct = physical::tuning.alignmentPct;
-    if (pct <= 0) { return "off"; }
     if (!aim.model || !aim.owner) { return "reference"; }
     if (rig.edits.pending) { return "restore"; }
     if (!ComfortBodyFollowsHead || !follow::g_htvValid || follow::g_htvObj != aim.owner ||
         GetTickCount64() - follow::g_htvMs > 100 || g_emSeq != aim.sequence || PlgStale() ||
         reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != aim.model) { return "ownership"; }
-    uintptr_t owner = 0;
     if (!HtvOwner(reinterpret_cast<__int64>(ent),owner) || owner != aim.owner) { return "owner"; }
     const bool fixed = follow::g_cf.holding || follow::g_constrained || follow::ReadGrips(owner).any();
     const bool returning = follow::g_cf.catchingUp;
@@ -102,6 +100,32 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         return fixed ? "grip" : returning ? "release" : climbing ? "climb" :
                special ? "action" : menu ? "menu" : "native";
     }
+    return nullptr;
+}
+
+// Called only for the local native stand-rotation decision. Re-check
+// grips and scripted actions here and again after the native update.
+bool DirectPelvis(void* ent)
+{
+    uintptr_t owner = 0;
+    if (SceneStandDownOn() || PauseFreezeOn() || Blocked(ent,owner)) { return false; }
+    uintptr_t walk = 0, body = 0;
+    float pivot[3]{};
+    bool uncertain = false;
+    const auto issue = RoomscaleGroundSample(owner,walk,body,pivot,uncertain);
+    return !issue.reason && !uncertain && walk && body;
+}
+
+const char* Apply(void* ent, TrackingAnchor& anchor)
+{
+    namespace follow = camyaw::follow;
+    // Commit the next weight only if the pose is verified or already aligned.
+    auto next = continuity;
+    continuity = {};
+    const int pct = physical::tuning.alignmentPct;
+    if (pct <= 0) { return "off"; }
+    uintptr_t owner = 0;
+    if (const auto reason = Blocked(ent,owner)) { return reason; }
     uintptr_t walk = 0, body = 0;
     float pivot[3]{};
     bool uncertain = false;
@@ -119,18 +143,18 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     ba::Locals before;
     ba::Sample sample;
     float local[12];
-    for (int i = 2; i <= 7; ++i) {
+    for (int i : {3,4,5,7}) {
         if (!ReadAccessorMtx(g_getLocal,aim.model,E6(i),local) || !ba::Valid(local)) { return "spine"; }
     }
     for (int i = 0; i < ba::Count; ++i) {
         if (!rig.read(i,before.m[i]) || !rig.world(rig.id[i],sample.world[i])) { return "read"; }
     }
-    if (!rig.world(E6(0),sample.root) || !rig.world(E6(6),sample.chest) ||
+    if (!rig.world(E6(0),sample.root) || !rig.world(E6(5),sample.chestParent) ||
         !rig.world(E6(7),sample.top)) { return "read"; }
     trace.column = aim.column;
     trace.target = aim.target / ba::rad;
     ba::Result result;
-    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain);
+    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);
     trace.before = result.before / ba::rad;
     if (!change) {
         if (!result.aligned) { return "bound"; }
@@ -138,7 +162,7 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         return "aligned";
     }
 
-    // Let the engine propagate the pelvis change through its own hierarchy.
+    // Let the engine propagate the changes through its own hierarchy.
     // Reject the entire edit if a view target moves or a later pose wins.
     const bool ok = rig.edits.commit(before,result.local,
         [](int i,const float* m) { return rig.write(i,m); },
@@ -148,30 +172,36 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
             }
             return rig.matches(rig.id[ba::Hips],result.hips) &&
                    rig.matches(E6(6),result.chest) && rig.matches(E6(7),result.top);
-        });
+        },result.fitted);
     if (!ok) { return "rollback"; }
     continuity = next;
     anchor.model = aim.model;
     anchor.sequence = aim.sequence;
     std::memcpy(anchor.spine,sample.top,sizeof anchor.spine);
     trace.applied = result.turn / ba::rad;
+    trace.centerX = result.centerX;
+    trace.centerZ = result.centerZ;
+    trace.bend = result.bend / ba::rad;
     return "applied";
 }
 
 bool Align(void* ent, TrackingAnchor& anchor)
 {
     trace.reason = Apply(ent,anchor);
-    static unsigned applied = 0, skipped = 0, rollback = 0;
+    static unsigned applied = 0, skipped = 0, rollback = 0, calls = 0, allowed = 0, direct = 0;
+    calls += trace.pelvisCalls;
+    allowed += trace.pelvisAllowed;
+    direct += trace.pelvisDirect;
     static ULONGLONG next = 0;
     const auto now = GetTickCount64();
     if (anchor.model) { ++applied; }
     else if (std::strcmp(trace.reason,"rollback") == 0) { ++rollback; }
     else { ++skipped; }
     if (now >= next) {
-        LOG("[BODYALIGN] strength=%d applied=%u skipped=%u rollback=%u current=%s",
-            physical::tuning.alignmentPct,applied,skipped,rollback,trace.reason);
+        LOG("[BODYALIGN] strength=%d applied=%u skipped=%u rollback=%u current=%s pelvisCalls=%u allowed=%u direct=%u",
+            physical::tuning.alignmentPct,applied,skipped,rollback,trace.reason,calls,allowed,direct);
         next = now + 5000;
-        applied = skipped = rollback = 0;
+        applied = skipped = rollback = calls = allowed = direct = 0;
     }
     return anchor.model != 0;
 }

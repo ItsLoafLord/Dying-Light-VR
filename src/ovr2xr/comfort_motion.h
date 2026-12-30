@@ -9,6 +9,9 @@ namespace dlvr::physical {
 struct Settings {
     int alignmentPct = 100;
     int alignmentReturnMs = 120;
+    bool directPelvis = true;
+    int hipCenterPct = 100;
+    int chestClearanceCm = 18;
     int standMs = 30;
     int walkMs = 60;
     int sprintMs = 60;

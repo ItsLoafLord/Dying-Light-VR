@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "swing.h"
 #include "meleethrow.h"
+#include "pelvisturn.h"
 #include "lockpitch.h"  // LockPitchInstall - lockpick position P1 (the lockpick look asks for the head's pitch)
 #include "dlgview.h"    // DlgViewInstall - a dialogue's view gets the cam_eye_* offset it gets on foot (INV-619)
 #include "boltwheel.h"  // BoltWheelInstall - the crossbow bolt wheel from the bolt holster (INV-678)
@@ -5839,7 +5840,7 @@ DWORD WINAPI Thread(LPVOID)
         dlvr::ThrowTick();
         // Lockpick position P1 (lockpitch.cpp): one vtable slot swap, once; retried here until the gamedll is mapped.
         dlvr::LockPitchInstall();
-        // Physical turning only. Leave native pelvis tracking in charge.
+        dlvr::PelvisTurnInstall();   // Physical head turns in the local first-person update.
         // The dialogue view offset (dlgview.cpp, INV-619): one vtable slot swap, once; retried here until the gamedll is mapped.
         dlvr::DlgViewInstall();
         // The crossbow bolt wheel (boltwheel.cpp, INV-678): one detour + one vtable slot swap, once; retried here until the gamedll is

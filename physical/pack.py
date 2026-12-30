@@ -61,6 +61,12 @@ motion = [
      "Align your visible body with your turning direction on foot. Start at 100%. Set to 0% for Build 11 behavior. Camera and steering settings stay unchanged."),
     ('comfort_body_alignment_return_ms', 'int', 120, 0, 250, 'Body alignment recovery (ms)',
      "Ease the visible body back into alignment after climbing or losing ground contact. Zero restores alignment immediately. Normal turns keep their own catch-up speed."),
+    ('comfort_direct_pelvis', 'bool', 1, 0, 1, 'Direct pelvis follow',
+     "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
+    ('comfort_hip_center_pct', 'int', 100, 0, 100, 'Hip centering (%)',
+     "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+    ('comfort_chest_clearance_cm', 'int', 18, 0, 25, 'Chest clearance (cm)',
+     "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     ('comfort_stand_follow_ms', 'int', 30, 0, 250, 'Standing catch-up (ms)',
      "Time for the body to follow a turn beyond the standing deadzone. Lower values turn faster. Zero is instant. Grabbing a fixed object pauses body turning."),
     ('comfort_walk_follow_ms', 'int', 60, 0, 250, 'Walking catch-up (ms)',
@@ -127,7 +133,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build13.exe', out)
+shutil.copy2('Build14.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -139,7 +145,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='13', upstream=pins,
+manifest = dict(build='14', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -154,6 +160,7 @@ manifest = dict(build='13', upstream=pins,
                 build10='8f095eed5ce414a4ab05babe34b02465b32a534dcca367923adc18513e8a79d8',
                 build11='62c7144bc1bbadfe5a42ddbc9d812e48b6256b7f0ebcf7a3b96400718cfed90a',
                 build12='f55f8a90fbc98f8c281eb29452c3c5904d0d4c6cc135ad4fe1b64d5939e645d9',
+                build13='2d56bee169a7a3916cb9a4d43fa404ad027b08be5a4580a5876dc4e56906d3fe',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

@@ -73,5 +73,7 @@ XrVector3f NeckPivotReportedPos(const XrPosef& rawHead);
 // n itself (head_neck_pivot_x/y/z_mm in metres, head frame: neck -> eye), whether or not the pivot is on - the holster body-lock's
 // neck point (eye - R n) uses the player's measured n (INV-321).
 XrVector3f NeckOffsetM();
+// True when a valid neck pivot is active with decoupled head yaw.
+bool NeckPivotEnabled();
 
 }  // namespace dlvr

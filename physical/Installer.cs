@@ -41,6 +41,7 @@ internal sealed class Installer
         public string build10 { get; set; }
         public string build11 { get; set; }
         public string build12 { get; set; }
+        public string build13 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -50,9 +51,9 @@ internal sealed class Installer
     {
         meta = new JavaScriptSerializer().Deserialize<Manifest>(
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
-        if (meta == null || meta.build != "13" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+        if (meta == null || meta.build != "14" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 13 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 14 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -81,7 +82,7 @@ internal sealed class Installer
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var client = new WebClient())
         {
-            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build13/1.2.7";
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build14/1.2.7";
             // The stock launcher treats release.txt as the availability signal.
             foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
             {
@@ -183,6 +184,9 @@ internal sealed class Installer
         "comfort_animation_lock=1", "comfort_stabilize_pct=100", "comfort_bob_pct=0", "comfort_sway_pct=0",
         "comfort_body_alignment_pct=100",
         "comfort_body_alignment_return_ms=120",
+        "comfort_direct_pelvis=1",
+        "comfort_hip_center_pct=100",
+        "comfort_chest_clearance_cm=18",
         "comfort_shared_heading=1",
         "comfort_armed_heading=1",
         "comfort_down_deg=65",
@@ -245,13 +249,14 @@ internal sealed class Installer
         bool is10 = Equal(current, meta.build10);
         bool is11 = Equal(current, meta.build11);
         bool is12 = Equal(current, meta.build12);
-        bool is13 = Equal(current, meta.layer);
-        bool prior = is02 || is03 || is04 || is05 || is06 || is07 || is08 || is09 || is10 || is11 || is12;
+        bool is13 = Equal(current, meta.build13);
+        bool is14 = Equal(current, meta.layer);
+        bool prior = is02 || is03 || is04 || is05 || is06 || is07 || is08 || is09 || is10 || is11 || is12 || is13;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
-            if (!hasBackup || !(prior || is13))
-                throw new InvalidDataException("A complete installation of Builds 02 to 13 and its original backup are required.");
+            if (!hasBackup || !(prior || is14))
+                throw new InvalidDataException("A complete installation of Builds 02 to 14 and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -267,9 +272,9 @@ internal sealed class Installer
             }
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
-        if (hasBackup && is13 && !useDefaults)
-            return "Build 13 is already installed. Adjust movement and camera settings in VR Comfort.";
-        if (hasBackup ? !(prior || is13 || Equal(current, meta.build01)) : !Equal(Digest(dll, true), meta.stock))
+        if (hasBackup && is14 && !useDefaults)
+            return "Build 14 is already installed. Adjust movement and camera settings in VR Comfort.";
+        if (hasBackup ? !(prior || is14 || Equal(current, meta.build01)) : !Equal(Digest(dll, true), meta.stock))
             throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
 
         var newDll = Path.Combine(Bundle, Files[0]);
@@ -279,17 +284,17 @@ internal sealed class Installer
         var cfg = Path.Combine(root, Files[2]);
         var binds = Path.Combine(root, Files[3]);
         var settings = Settings(cfg, useDefaults, is09);
-        if (is13 && ReadOptional(cfg) == settings)
-            return "Build 13 movement defaults already active.";
+        if (is14 && ReadOptional(cfg) == settings)
+            return "Build 14 movement defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
-        string previous = is13 ? "13" : is12 ? "12" : is11 ? "11" : is10 ? "10" : is09 ? "09" : is08 ? "08" : is07 ? "07" : is06 ? "06" : is05 ? "05" : is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
+        string previous = is14 ? "14" : is13 ? "13" : is12 ? "12" : is11 ? "11" : is10 ? "10" : is09 ? "09" : is08 ? "08" : is07 ? "07" : is06 ? "06" : is05 ? "05" : is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
         var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-" + previous + "-" + stamp) : backup;
         Snapshot(root, snapshot, current);
         try
         {
             File.WriteAllText(cfg, settings, Utf8);
-            if (is13) return "Build 13 movement defaults applied. Your previous settings are in " + snapshot;
+            if (is14) return "Build 14 movement defaults applied. Your previous settings are in " + snapshot;
             File.WriteAllText(binds, controls, Utf8);
             File.Copy(schema, Path.Combine(root, Files[1]), true);
             File.Copy(newDll, dll, true);
@@ -304,9 +309,9 @@ internal sealed class Installer
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return (useDefaults ? "Build 13 installed with movement defaults." :
-            is09 ? "Build 13 installed. Independent eye position switched off. Other settings kept." :
-            "Build 13 installed. Saved movement settings kept.") +
+        return (useDefaults ? "Build 14 installed with movement defaults." :
+            is09 ? "Build 14 installed. Independent eye position switched off. Other settings kept." :
+            "Build 14 installed. Saved movement settings kept.") +
             " Adjust movement and camera settings in VR Comfort. Skip Repair and Update.";
     }
 }

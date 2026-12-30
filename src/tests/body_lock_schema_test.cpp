@@ -42,6 +42,9 @@ int main(int argc, char** argv)
     const Control controls[] = {
         {"comfort_body_alignment_pct","100",100},
         {"comfort_body_alignment_return_ms","120",250},
+        {"comfort_direct_pelvis","1",1},
+        {"comfort_hip_center_pct","100",100},
+        {"comfort_chest_clearance_cm","18",25},
         {"comfort_shared_heading","1",1}, {"comfort_armed_heading","1",1},
         {"comfort_down_deg","65",75}, {"comfort_eye_anchor","0",1}, {"comfort_ground_anchor","1",1},
         {"comfort_camera_gap_ms","80",150}, {"comfort_forward_pct","100",100},
@@ -103,11 +106,18 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows, "comfort_crouch_blend_ms"), cfg) == "0");
     const auto* alignment = FindRow(rows, "comfort_body_alignment_pct");
     CHECK(alignment && alignment->items.empty() && CurrentValue(*alignment, cfg) == "0");
+    const auto* pelvis = FindRow(rows, "comfort_direct_pelvis");
+    const auto* hips = FindRow(rows, "comfort_hip_center_pct");
+    const auto* chest = FindRow(rows, "comfort_chest_clearance_cm");
+    CHECK(pelvis && hips && chest);
+    CHECK(CurrentValue(*pelvis, cfg) == "0" && CurrentValue(*hips, cfg) == "0" && CurrentValue(*chest, cfg) == "0");
+    cfg = ApplyEdits(cfg, rows, {{hips->key, "42"}, {chest->key, "11"}});
     for (int i = 100; i >= 0; --i) {
         cfg = ApplyEdits(cfg, rows, {{alignment->key, std::to_string(i)}});
         CHECK(CurrentValue(*alignment, cfg) == std::to_string(i));
+        CHECK(CurrentValue(*pelvis, cfg) == "0" && CurrentValue(*hips, cfg) == "42" && CurrentValue(*chest, cfg) == "11");
         CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*stand, cfg) == "12" && CurrentValue(*rate, cfg) == "0");
         CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*lean, cfg) == "0");
     }
-    std::cout << "Build 13 defaults, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 14 defaults, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

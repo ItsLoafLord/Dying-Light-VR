@@ -1,12 +1,20 @@
-# Dying Light VR 1.2.7 · Build 13
+# Dying Light VR 1.2.7 · Build 14
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 13 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 14 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 13
+## New in Build 14
 
-If you back over a seam or strafe across uneven ground, the game can briefly lose contact with the floor. The visible body now uses the grounded camera’s contact check to keep following you through short gaps. After a climb or longer interruption, **Body alignment recovery** eases the correction back in over **120 ms**. Set it to **0 ms** for an immediate return. Fixed grabs still pause body turning.
+Three **VR Comfort** settings address body movement when looking down. Start with **Body Alignment Strength** at **100%**.
 
-**Standing catch-up** now defaults to **30 ms** so your body follows a turn sooner. **Look-down stabilization** starts at **65°** so it intervenes later when you look down. Walking and sprinting keep their 60 ms catch-up times. The camera, movement deadzones and Body Lock defaults are unchanged.
+- **Direct pelvis follow** starts on. During free on-foot head turns, your local character can skip the game's delayed hip turn and catch-up step. This option works with the stick centered or moving. Fixed grabs, climb animations and special actions retain control.
+- **Hip centering** starts at **100%**. It compensates for the neck pivot offset that can make the hips seem closer or farther away as you turn. The visual shift is limited to 10 cm. This requires the neck pivot to be enabled.
+- **Chest clearance** starts at **18 cm**. When you look down, the upper body can bend away to keep the chest behind your eyes. The setting measures the horizontal distance to the chest bone along the body’s forward direction. The bend stops at 25 degrees, so some clothing or weapon poses may still enter view.
+
+Hip centering and chest clearance use **Grounded camera** with **Body Lock** on and **0 cm** lean. Stand upright and look level for a moment after loading. The adjustments ease out as you crouch. They leave the tracked camera, controller targets and collision position alone. For a Build 13 comparison, switch **Direct pelvis follow** off and set both sliders to zero.
+
+## Body alignment
+
+**Body alignment recovery** still eases the visible body back in over **120 ms** after climbing or losing ground contact. **Standing catch-up** defaults to **30 ms** and **Look-down stabilization** starts at **65°**. Walking and sprinting keep their 60 ms catch-up times.
 
 **VR Comfort → Body Alignment Strength** controls how much the visible body follows the existing turn direction after the game animates the character. Start at **100%**. Try **50%** for a weaker correction or **0%** for Build 11 behavior. Leave your camera settings, turn deadzones and catch-up times alone when comparing. Holding a weapon leaves body following available. Grabbing a fixed object still pauses turning.
 
@@ -22,25 +30,25 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build13.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build14.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 12 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 13** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 13** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 13**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 13 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 14** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 14** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 14**. If already on 1.2.7, use Launch Flat directly. |
 
-**Upgrading from Build 12?** Leave **Use Build 13 movement defaults** unchecked to keep your settings. To try just the new turning values, open **VR Comfort** and set **Standing catch-up** to **30 ms** and **Look-down stabilization** to **65°**. **Body alignment recovery** starts at **120 ms** if you have no saved value.
+**Upgrading from Build 13?** Leave **Use Build 14 movement defaults** unchecked to keep your current settings. The three new options use their defaults automatically.
 
 When upgrading either Build 09 release, the installer switches **Independent eye position** off once. A normal reinstall keeps subsequent changes. **Grounded camera** defaults to on. If you previously enabled movement diagnostics, switch it off when you finish testing.
 
-Check **Use Build 13 movement defaults** to reset body alignment, follow rates, movement angles, Body Lock and its lean limit, stick assist, smoothing, camera options and movement diagnostics. The installer keeps your crouch angle and stair setting.
+Check **Use Build 14 movement defaults** to reset body alignment, follow rates, movement angles, Body Lock and its lean limit, stick assist, smoothing, camera options and movement diagnostics. The installer keeps your crouch angle and stair setting.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 13. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 14. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 12 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 13 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -104,6 +112,9 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Body Lock lean limit | 0 cm | 0–25 cm |
 | Body Alignment Strength | 100% | 0–100% |
 | Body alignment recovery | 120 ms | 0–250 ms |
+| Direct pelvis follow | On | On or off |
+| Hip centering | 100% | 0–100% |
+| Chest clearance | 18 cm | 0–25 cm |
 | Standing deadzone | 5° | 0–40° |
 | Standing catch-up | 30 ms | 0–250 ms |
 | Walking deadzone | 5° | 0–40° |
@@ -148,13 +159,15 @@ Stand on level ground with room to turn. Equip a pipe, release the stick, look d
 
 ## Collecting a jitter report
 
-For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION13]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
+For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION14]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
+
+Check `pelvisCalls`, `pelvisAllowed` and `pelvisDirect` during a standing turn looking down. These count the native checks, requests to delay a turn and requests overridden in the local update. When `pelvisYawValid` is 1, compare `pelvisYaw` with `chestYaw` to see whether the hips turned with the upper body. The feet can still step independently. `centerX` and `centerZ` give the visual hip offset in world metres. `bend` measures the spine adjustment in degrees.
 
 Compare `viewYaw`, `steerYaw` and `body` to separate headset direction, look-down stabilization and body follow during the same turn update. These angles use the headset coordinate system. The chest and alignment angles use world coordinates. `alignContact` marks a matched contact during a ground interruption and `alignGain` records the correction weight. For the pelvis, left foot and right foot, add each offset to `root` to obtain its world position. Use a reading only if its bit in `lowerMask` is set (1 for pelvis, 2 for left foot, 4 for right foot).
 
 Turn on **VR Comfort → Record movement diagnostics** before reproducing the issue. Standing still briefly and then jumping makes it easier to match video to the log. Include a straight run, an uneven surface and a stop. Turn recording off after the test and collect the launcher logs before opening the game again.
 
-While enabled, `[MOTION13]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME13]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
+While enabled, `[MOTION14]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME14]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
 
 The Windows build opens the installer window and exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
 
