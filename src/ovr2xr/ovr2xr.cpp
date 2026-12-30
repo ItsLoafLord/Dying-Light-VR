@@ -1686,6 +1686,8 @@ const Setting kSettings[] = {
     S_INT("comfort_body_lock_lean_cm", dlvr::ComfortBodyLockLeanCm, 0, dlvr::roomscale::kBodyLockMaxCm,
           "Body Lock lean limit (cm)", "VR Comfort",
           "How far you can lean horizontally with Body Lock on. Set to 0 to cancel horizontal lean. Turning and vertical movement still work. Adjust while centered."),
+    S_INT("comfort_body_alignment_pct", dlvr::physical::tuning.alignmentPct, 0, 100,
+          "Body Alignment Strength", "VR Comfort", "Align your visible body with your turning direction on foot. Start at 100%. Set to 0% for Build 11 behavior. Camera and steering settings stay unchanged."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
           "Standing deadzone (degrees)", "VR Comfort", "Look around inside this angle. Turn farther and the body catches up completely, even with the stick centered."),
     S_INT("comfort_stand_follow_ms", dlvr::physical::tuning.standMs, 0, 250,
@@ -8876,7 +8878,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME11] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME12] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

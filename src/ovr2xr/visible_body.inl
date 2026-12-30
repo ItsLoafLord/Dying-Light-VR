@@ -1,0 +1,164 @@
+// Included inside boneblend.cpp's playertail namespace. Game thread only.
+// This pass runs once after the game's spine animation, before either arm.
+namespace visiblebody {
+namespace ba = ::dlvr::alignment;
+
+struct Rig {
+    uintptr_t model = 0;
+    LONG sequence = 0;
+    int id[ba::Count]{};
+    ba::Edits edits{};
+
+    bool current() const
+    {
+        return model && sequence == g_emSeq && ElemMapIsFor(model) &&
+               model == reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
+    }
+
+    bool bind(uintptr_t m, LONG seq)
+    {
+        if (current() && model == m && sequence == seq) { return true; }
+        if (!m || !ElemMapIsFor(m) || !g_elemParent || !rootyawhold::g_set || !g_emArmsOk) { return false; }
+        // The mesh may change during a load or outfit switch. Resolve by
+        // name, then validate each link used by the rigid transform.
+        void* obj = reinterpret_cast<void*>(m);
+        for (int i = 1; i <= 7; ++i) {
+            if (E6(i) < 0 || E6(i-1) < 0 || SafeElemParent(obj,E6(i)) != E6(i-1)) { return false; }
+        }
+        const int children[] = {37,8,73,9,45}; // neck, eye, reference, both clavicles
+        for (int p6 : children) {
+            if (E6(p6) < 0 || SafeElemParent(obj,E6(p6)) != E6(7)) { return false; }
+        }
+        id[ba::Hips] = E6(1);
+        id[ba::Neck] = E6(37);
+        id[ba::Eye] = E6(8);
+        id[ba::Reference] = E6(73);
+        model = m;
+        sequence = seq;
+        return current();
+    }
+
+    bool read(int i, float* dst) const
+    {
+        return current() && ReadAccessorMtx(g_getLocal,model,id[i],dst) && ba::Valid(dst);
+    }
+    bool write(int i, const float* src) const
+    {
+        return current() && rootyawhold::g_set &&
+               rootyawhold::SetLocalSafe(reinterpret_cast<void*>(model),id[i],src);
+    }
+    bool world(int e, float* dst) const
+    {
+        return current() && ReadAccessorMtx(g_getWorld,model,e,dst) && ba::Valid(dst);
+    }
+    bool matches(int e, const float* wanted) const
+    {
+        float actual[12];
+        return world(e,actual) && ba::ClosePose(actual,wanted);
+    }
+};
+Rig rig;
+
+// Never undo an intervening animation or carry a pose across character
+// generations. Restore before the engine reads any locals for the next eye.
+void Begin(void* ent)
+{
+    aim = {};
+    trace = {};
+    if (!rig.model) { return; }
+    if (!rig.current() || PlgStale()) { rig = {}; return; }
+    if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
+    if (!rig.edits.restore([](int i,float* m) { return rig.read(i,m); },
+                           [](int i,const float* m) { return rig.write(i,m); })) {
+        trace.reason = "restore";
+    }
+}
+
+const char* Apply(void* ent, TrackingAnchor& anchor)
+{
+    namespace follow = camyaw::follow;
+    const int pct = physical::tuning.alignmentPct;
+    if (pct <= 0) { return "off"; }
+    if (!aim.model || !aim.owner) { return "reference"; }
+    if (rig.edits.pending) { return "restore"; }
+    if (!ComfortBodyFollowsHead || !follow::g_htvValid || follow::g_htvObj != aim.owner ||
+        GetTickCount64() - follow::g_htvMs > 100 || g_emSeq != aim.sequence || PlgStale() ||
+        reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != aim.model) { return "ownership"; }
+    uintptr_t owner = 0;
+    if (!HtvOwner(reinterpret_cast<__int64>(ent),owner) || owner != aim.owner) { return "owner"; }
+    const bool fixed = follow::g_cf.holding || follow::g_constrained || follow::ReadGrips(owner).any();
+    const bool returning = follow::g_cf.catchingUp;
+    const bool climbing = RigClimbStateBlocked() || ClimbOwnsArms() || ClimbActive() || itemrel::g_climbOn;
+    const bool special = itemrel::RhDefOn() || itemrel::RhVaultOn() || itemrel::g_rhReaction >= 0 ||
+                         itemrel::g_repairOn || BreakoutPlayerGrabbed() || CamHookLocalInVehicle();
+    const bool menu = uipin::GameMenuOpen() || CalibScreenActive() || OverlayVisible();
+    if (!ba::Allowed(ComfortOnFoot(),fixed,returning,climbing,special,menu)) {
+        return fixed ? "grip" : returning ? "release" : climbing ? "climb" :
+               special ? "action" : menu ? "menu" : "native";
+    }
+    uintptr_t walk = 0, body = 0;
+    float pivot[3]{};
+    bool uncertain = false;
+    const auto issue = RoomscaleGroundSample(owner,walk,body,pivot,uncertain);
+    if (issue.reason || uncertain) { return "ground"; }
+    if (!rig.bind(aim.model,aim.sequence)) { return "hierarchy"; }
+
+    // Read *all* current locals first. World-posed spine links can still
+    // require a local rebuild from their original parent on this tick.
+    ba::Locals before;
+    ba::Sample sample;
+    float local[12];
+    for (int i = 2; i <= 7; ++i) {
+        if (!ReadAccessorMtx(g_getLocal,aim.model,E6(i),local) || !ba::Valid(local)) { return "spine"; }
+    }
+    for (int i = 0; i < ba::Count; ++i) {
+        if (!rig.read(i,before.m[i]) || !rig.world(rig.id[i],sample.world[i])) { return "read"; }
+    }
+    if (!rig.world(E6(0),sample.root) || !rig.world(E6(6),sample.chest) ||
+        !rig.world(E6(7),sample.top)) { return "read"; }
+    trace.column = aim.column;
+    trace.target = aim.target / ba::rad;
+    ba::Result result;
+    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result);
+    trace.before = result.before / ba::rad;
+    if (!change) {
+        return std::fabs(std::remainder(trace.target-trace.before,360.0f)) < 0.01f ? "aligned" : "bound";
+    }
+
+    // Let the engine propagate the pelvis change through its own hierarchy.
+    // Reject the entire edit if a view target moves or a later pose wins.
+    const bool ok = rig.edits.commit(before,result.local,
+        [](int i,const float* m) { return rig.write(i,m); },
+        [&]() {
+            for (int i = ba::Neck; i < ba::Count; ++i) {
+                if (!rig.matches(rig.id[i],sample.world[i])) { return false; }
+            }
+            return rig.matches(rig.id[ba::Hips],result.hips) &&
+                   rig.matches(E6(6),result.chest) && rig.matches(E6(7),result.top);
+        });
+    if (!ok) { return "rollback"; }
+    anchor.model = aim.model;
+    anchor.sequence = aim.sequence;
+    std::memcpy(anchor.spine,sample.top,sizeof anchor.spine);
+    trace.applied = result.turn / ba::rad;
+    return "applied";
+}
+
+bool Align(void* ent, TrackingAnchor& anchor)
+{
+    trace.reason = Apply(ent,anchor);
+    static unsigned applied = 0, skipped = 0, rollback = 0;
+    static ULONGLONG next = 0;
+    const auto now = GetTickCount64();
+    if (anchor.model) { ++applied; }
+    else if (std::strcmp(trace.reason,"rollback") == 0) { ++rollback; }
+    else { ++skipped; }
+    if (now >= next) {
+        LOG("[BODYALIGN] strength=%d applied=%u skipped=%u rollback=%u current=%s",
+            physical::tuning.alignmentPct,applied,skipped,rollback,trace.reason);
+        next = now + 5000;
+        applied = skipped = rollback = 0;
+    }
+    return anchor.model != 0;
+}
+} // namespace visiblebody

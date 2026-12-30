@@ -55,6 +55,7 @@
 #include "headfollow_logic.h"
 #include "comfort_motion.h"
 #include "ground_anchor.h"
+#include "body_alignment.h"
 #include "overlay.h"
 #include "calibscreen.h"
 #include "headpose.h"
@@ -5751,7 +5752,15 @@ struct ArmSide {
     bool isLeft;
     LONG mapSeq;   // the g_emSeq this table was read under (ArmSnapshot); 0 = never published. REVIEW-RIG-2026-10-12 N2
 };
-bool SolveArmIk(const ArmSide& side);
+// Only the two solves on the local player's update tail receive this
+// snapshot. Their shoulders use the corrected skeleton, but the mapping
+// of controller positions to world space retains the game's original eye.
+struct TrackingAnchor {
+    uintptr_t model = 0;
+    LONG sequence = 0;
+    float spine[12]{};
+};
+bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original = nullptr);
 
 // ===== [ELEMMAP] - EVERY ELEMENT INDEX THE RIG USES, RESOLVED BY NAME PER MODEL (INV-268) =====
 //
@@ -10140,7 +10149,7 @@ void HandGapNote(int side, float gapM, int why)
 
 }  // namespace
 
-bool SolveArmIk(const ArmSide& side)
+bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
 {
     // [PLAYERLIVE] (rig_player_live_guard): BEFORE anything reads the model. The solve calls the engine's accessors
     // on the captured model; on a destroyed one those calls mostly still "succeed" (INV-365: 24 s of solves on a dead
@@ -11623,7 +11632,9 @@ bool SolveArmIk(const ArmSide& side)
         }
         if (s_haveEyeLocal) {
             float spine[12] = {};
-            if (ReadAccessorMtx(g_getWorld, model, E6(7), spine)) {   // [ELEMMAP] hspine1
+            const bool saved = original && original->model == model && original->sequence == side.mapSeq;
+            if (saved) { std::memcpy(spine, original->spine, sizeof spine); }
+            if (saved || ReadAccessorMtx(g_getWorld, model, E6(7), spine)) {   // [ELEMMAP] hspine1
                 // [ROOTSTAB] C-3a rides THIS read - hspine1's world is already being fetched
                 // here every frame for the anchor, so measuring its stability is free. If
                 // rig_anchor_from_spine is ever turned off, [ROOTSTAB hspine1] correctly
@@ -19661,6 +19672,25 @@ struct MotionItems {
 MotionItems g_motionItems;
 void MotionTraceTick();
 
+namespace visiblebody {
+struct Aim {
+    uintptr_t model = 0;
+    unsigned long long owner = 0;
+    LONG sequence = 0;
+    int column = -1;
+    float target = 0;
+};
+struct Trace {
+    const char* reason = "inactive";
+    float before = 0, applied = 0, target = 0;
+    int column = -1;
+};
+Aim aim;
+Trace trace;
+void Begin(void* ent);
+bool Align(void* ent, TrackingAnchor& anchor);
+} // namespace visiblebody
+
 void ItemCtlPlace(void* ent)
 {
     if (!ItemPlaceFromController || !ent) { return; }
@@ -21323,6 +21353,15 @@ void Hold(void* ent)
         }
         ++g_standing;
     }
+    // Save only this tick's animated model frame. The model has already
+    // received the turn, including deadzone and follow time. Once the
+    // game has posed the spine we only remove its remaining discrepancy.
+    if (physical::tuning.alignmentPct > 0 && owner && ElemMapIsFor(model)) {
+        float desired = 0;
+        if (alignment::Target(objH,hsOffNow,g_hsCol,g_latched,g_hsOff,desired)) {
+            visiblebody::aim = {model,owner,g_emSeq,g_hsCol,desired};
+        }
+    }
     // KICK STAND-DOWN (trace 20261202_1900; Jay: "Looking straight ahead and kicking, kicks out to the right side, until you look down at
     // a certain angle" -> RUN FB7, the KICKDIR probe: Kicks +1..+6 deg until this hold first latched, +26..+41 deg after -> "Fix it"): while the
     // player's defensive state is a KICK (1..7, INV-491) neither bip01 nor spine3 is written - the Kick clip swings bip01 93 deg and
@@ -21390,6 +21429,7 @@ void __fastcall HookTail(void* ent)
         return;
     }
     // [LOADBEARING: root yaw hold] BEFORE the engine's player update (BFC170 -> C5FD10 -> slots 341-344) - trace 20261117_1730
+    visiblebody::Begin(ent);
     rootyawhold::Hold(ent);
     g_trueTail(ent);
     // Game-thread acquisition/geometry queries precede this update's arm solve. The motor lives solely
@@ -21425,9 +21465,11 @@ void __fastcall HookTail(void* ent)
         // [LOADBEARING: rig_two_hand_pin] F5b stage 2 (trace 20261212_1030): the hand that HOLDS the gun is solved first, so the support
         // hand's pin reads this update's gun. Right then left, as always - left then right while a gun is wielded LEFT.
         const bool leftFirst = !frozen && RigLeftArm && TwoHandSupportRight();
-        if (leftFirst) { SolveArmIk(ArmL()); }
-        const bool okR = frozen ? true : SolveArmIk(ArmR());
-        if (!frozen && RigLeftArm && !leftFirst) { SolveArmIk(ArmL()); }
+        TrackingAnchor original{};
+        const auto* tracking = !frozen && visiblebody::Align(ent, original) ? &original : nullptr;
+        if (leftFirst) { SolveArmIk(ArmL(), tracking); }
+        const bool okR = frozen ? true : SolveArmIk(ArmR(), tracking);
+        if (!frozen && RigLeftArm && !leftFirst) { SolveArmIk(ArmL(), tracking); }
         if (!sceneDown) { CoopPoseCaptureLocal(); }   // coop_pose sender (trace 20261113_1850) - OFF = one bool test
         if (sceneDown) {
             g_exitSolveMs = GetTickCount64();
@@ -34612,6 +34654,8 @@ static GroundTrace g_groundTrace;
 // Game thread, once after the final weapon writes. The renderer can
 // still be showing the preceding update.
 namespace playertail {
+#include "visible_body.inl"
+
 void MotionTraceTick()
 {
     static ULONGLONG started = 0;
@@ -34626,9 +34670,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION11] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION12] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots relative to skeleton root | local animation correction, stride world XZ | "
-            "render is latest sample | clock matches FRAME11 in ms");
+            "render is latest sample | clock matches FRAME12 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34651,13 +34695,18 @@ void MotionTraceTick()
     int melee = -99;
     if (!SwingPrimaryMeleeState(&melee)) { melee = -99; }
     const float chestYaw = atan2f(chest[1], chest[9]) * 57.2957795f;
-    LOG("[MOTION11] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    const auto& alignTrace = visiblebody::trace;
+    float finalHeading = 0;
+    const int col = alignTrace.column;
+    if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
+    LOG("[MOTION12] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
         "walk=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f corrected=%.4f,%.4f,%.4f "
         "renderValid=%d renderAge=%u render=%.4f,%.4f,%.4f "
-        "duck=%.3f transition=%.3f limited=%d local=%.4f,%.4f,%.4f strideX=%.5f strideZ=%.5f dt=%.5f travel=%d",
+        "duck=%.3f transition=%.3f limited=%d local=%.4f,%.4f,%.4f strideX=%.5f strideZ=%.5f dt=%.5f travel=%d "
+        "alignPct=%d align=%s alignCol=%d alignTarget=%.2f alignBefore=%.2f alignApplied=%.2f alignAfter=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34666,7 +34715,9 @@ void MotionTraceTick()
         tr.walk[0], tr.walk[1], tr.walk[2], tr.game[0], tr.game[1], tr.game[2],
         tr.corrected[0], tr.corrected[1], tr.corrected[2], haveRender, age, rendered[3], rendered[7], rendered[11],
         tr.duck, tr.posture, tr.limited, tr.local[0], tr.local[1], tr.local[2], tr.strideX, tr.strideZ,
-        camyaw::follow::g_motionDt, static_cast<int>(camyaw::follow::g_travel));
+        camyaw::follow::g_motionDt, static_cast<int>(camyaw::follow::g_travel),
+        physical::tuning.alignmentPct, alignTrace.reason, col, alignTrace.target, alignTrace.before,
+        alignTrace.applied, finalHeading);
 }
 } // namespace playertail
 

@@ -7,6 +7,7 @@
 namespace dlvr::physical {
 
 struct Settings {
+    int alignmentPct = 100;
     int standMs = 60;
     int walkMs = 60;
     int sprintMs = 60;
