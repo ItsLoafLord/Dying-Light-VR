@@ -191,5 +191,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 18 defaults, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 19 defaults, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

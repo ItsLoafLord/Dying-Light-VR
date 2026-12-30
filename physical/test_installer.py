@@ -86,7 +86,7 @@ def profile():
     assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
     assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
     settings = json.loads(read(schema))['settings']
-    assert meta['build'] == '18'
+    assert meta['build'] == '19'
     recommended = {
         'comfort_body_alignment_pct': '100',
         'comfort_body_alignment_return_ms': '120',
@@ -184,7 +184,8 @@ def profile():
     assert meta['build15'] == 'e2a851fd34ebc9c75f2977e10bb7eaa7e6b6a62e3470b159a7ad66461e1b3557'
     assert meta['build16'] == '7527f8eef85718d75a73d5344fe1dcc680ceab0d9bd566ebb8185822952f79ac'
     assert meta['build17'] == '4adc4b9afc6704a93d95ae95f5fb0b4cebcdb482364719f3afa25bc67e2068e5'
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17'):
+    assert meta['build18'] == 'e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604'
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17', 'build18'):
         version = int(previous[-2:])
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
@@ -207,12 +208,18 @@ def profile():
             write(cfg, read(cfg) + 'comfort_body_alignment_pct=67\ncomfort_stand_follow_ms=60\ncomfort_down_deg=55\n')
         if version >= 16:
             write(cfg, read(cfg) + torso_edits + 'rig_arm_fit_follow_cm=3\nrig_arm_fit_shoulder_cm=8\n')
-        if version == 17:
+        if version >= 17:
             write(cfg, read(cfg) + animation_edits)
+        if version >= 18:
+            write(cfg, read(cfg) + position_edits + 'comfort_body_follows_head=1\n')
+            previous_settings = read(cfg).splitlines()
         saved = digest(cfg)
         run(exe, '--install', game)
-        assert all(key not in read(cfg) for key, *_ in position)  # Inherit the DLL defaults on upgrade.
-        if version == 17:
+        if version >= 18:
+            assert read(cfg).splitlines() == previous_settings
+        else:
+            assert all(key not in read(cfg) for key, *_ in position)  # Inherit the DLL defaults on upgrade.
+        if version >= 17:
             assert set(animation_edits.splitlines()) <= set(read(cfg).splitlines())
         else:
             assert all(key not in read(cfg) for key, *_ in animation)
@@ -266,11 +273,11 @@ def profile():
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
-    # Apply the optional profile on an existing 18 and upgrades from 08 through 17.
+    # Apply the optional profile on an existing 19 and upgrades from 08 through 18.
     # Include duplicate and mixed-case old settings to check last-value behavior.
     untouched = ['mirror=1', 'roomscale_enable=0', 'comfort_deadzone_crouch_deg=2', 'rig_arm_fit_follow_cm=3', 'rig_arm_fit_shoulder_cm=8']
-    for previous in ('18', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17'):
-        if previous != '18':
+    for previous in ('19', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18'):
+        if previous != '19':
             write(dll, 'simulated build' + previous)
             write(ready, meta['build' + previous])
         write(cfg, '\n'.join(untouched) + '\ncomfort_walk_follow_ms=5\ncomfort_sprint_follow_ms=5\n'
@@ -288,14 +295,14 @@ def profile():
         assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous}-*/ovr2xr.txt')}
         expected = untouched + ['comfort_body_follows_head=1'] + [f'{k}={v}' for k, v in recommended.items()]
         assert sorted(read(cfg).splitlines()) == sorted(expected)
-        snapshots = set(config.glob('PhysicalTurning-18-*'))
+        snapshots = set(config.glob('PhysicalTurning-19-*'))
         run(exe, '--install-defaults', game)
-        assert set(config.glob('PhysicalTurning-18-*')) == snapshots
+        assert set(config.glob('PhysicalTurning-19-*')) == snapshots
         assert digest(backup / dll.name) == original[dll]
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 to 17 upgrades, one-time eye migration, movement defaults, saved settings, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01 to 18 upgrades, one-time eye migration, movement defaults, saved settings, idempotency and restore passed.')
 
 
 def launcher():
@@ -351,7 +358,7 @@ def launcher():
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 18, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 19, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -361,7 +368,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 18')
-    exe, manifest = bundle / 'Build18.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 19')
+    exe, manifest = bundle / 'Build19.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

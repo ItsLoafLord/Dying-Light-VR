@@ -204,15 +204,25 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         // A fresh fit is required on every tick. Release the position
         // constraint even for a stationary grip that allows a visual turn.
         // Run recovery in parallel with alignment, without double fading.
-        float fraction = 0;
-        if (!stationary && cfg.lockPosition() && posture.usable(now,true)) {
-            const float recovery = nextPosition.advance(now,stamp,follow::g_motionDt,cfg.bodyReturnMs,
-                                                        uncertain,contact,jumping,cfg.jumpBlendMs);
-            const float fit = std::fmin(trace.gain,posture.contact.weight);
-            fraction = std::fmin(1.f,recovery/fit);
+        auto fitPose = posture;
+        const auto limits = torso::CrouchHandoff(sample,posture,now,cfg,stationary,jumping);
+        trace.guard = limits.reason;
+        trace.tiltLimit = limits.alignment;
+        trace.fitLimit = limits.position;
+        const bool haveFit = !stationary && cfg.lockPosition() && posture.usable(now,true);
+        if (haveFit) {
+            nextPosition.advance(now,stamp,follow::g_motionDt,cfg.bodyReturnMs,
+                                 uncertain,contact,jumping,cfg.jumpBlendMs);
         }
-        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose,&chest,
+        auto& recovery = nextPosition.body.last.weight;
+        limits.apply(next.body.last.weight,recovery,fitPose);
+        trace.gain = next.body.last.weight;
+        if (trace.gain <= 0) { return "chest-tilt"; }
+        const float fit = std::fmin(trace.gain,fitPose.contact.weight);
+        const float fraction = haveFit && fit > 0 ? std::fmin(1.f,recovery/fit) : 0;
+        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,fitPose,now,result,pose,&chest,
                                 follow::g_motionDt,fraction);
+        if (result.fitIssue) { trace.guard = result.fitIssue; }
         trace.target = pose.target/ba::rad;
     } else {
         change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);

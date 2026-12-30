@@ -108,10 +108,11 @@ struct Posture {
     Contact contact{};
     float eye[3]{}, down = 0, bodyYaw = 0, neckX = 0, neckZ = 0;
     int centerPct = 0, clearanceCm = 0;
-    float hipScale = 1;
+    float hipScale = 1, crouch = 0;
 
     float crouchWeight(float duck, bool stabilize)
     {
+        crouch = duck;
         const float standing = 1-duck;
         const float weight = stabilize ? 1-.35f*duck : standing;
         hipScale = weight > 0 ? standing / weight : 0;
@@ -141,6 +142,8 @@ struct Result {
     float before = 0, turn = 0, centerX = 0, centerZ = 0, bend = 0, clearance = 0;
     bool aligned = false, fitted = false, shared = false;
     bool positionLocked = false, positionLimited = false;
+    const char* fitIssue = nullptr;
+    bool skipFit(const char* why) { fitIssue = why; return false; }
     const char* issue = nullptr;
     bool reject(const char* why) { issue = why; return false; }
 };
@@ -195,6 +198,9 @@ struct Position {
     bool active() const { return side > 0 || depth > 0; }
 };
 
+// Hard bounds shared with the visual crouch handoff, in metres.
+constexpr float minEyeHeight = .25f, minSpineRise = .25f, minSpineLength = .30f;
+
 inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float strength, Result& out,
                 ChestFilter* filter = nullptr, float dt = 0, int stabilityMs = 0, Position lock = {})
 {
@@ -202,13 +208,14 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
         !NearPivot(in.world[Upper],pivot,.8f)) { return false; }
     const float height = p.eye[1]-out.hips[7];
     const float dx = p.eye[0]-out.chest[3], dz = p.eye[2]-out.chest[11];
-    if (!(height > .25f && height < 1.2f && dx*dx+dz*dz < .65f*.65f)) { return false; }
+    if (!(height > minEyeHeight && height < 1.2f)) { return out.skipFit("eye-height"); }
+    if (!(dx*dx+dz*dz < .65f*.65f)) { return out.skipFit("eye-range"); }
 
     // The horizontal neck reference stays in playspace as the body
     // turns. Move the hips by only that component, never by the raw HMD
     // position. Column 1 faces left. Forward is (-left.z, 0, left.x).
     const float len = std::hypot(out.chest[1],out.chest[9]);
-    if (!(len > .25f)) { return false; }
+    if (!(len > .25f)) { return out.skipFit("chest-axis"); }
     const float lx=out.chest[1]/len, lz=out.chest[9]/len;
     const float s=std::sin(p.bodyYaw), c=std::cos(p.bodyYaw);
     const float scale = strength * p.hipScale * (p.centerPct > 100 ? 1.f : p.centerPct > 0 ? p.centerPct*.01f : 0);
@@ -264,7 +271,8 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     float from[3];
     for (int j=0; j<3; ++j) { from[j]=out.chest[4*j+3]-out.hips[4*j+3]; }
     const float length = coopik::Len3(from);
-    if (!(length > .3f && length < .8f && from[1] > .25f)) { return false; }
+    if (!(length > minSpineLength && length < .8f)) { return out.skipFit("spine-length"); }
+    if (!(from[1] > minSpineRise)) { return out.skipFit("spine-rise"); }
     float to[] = {from[0]+back*lz+sideways*lx-x,0,from[2]-back*lx+sideways*lz-z};
     const float vertical2 = length*length-to[0]*to[0]-to[2]*to[2];
     to[1] = std::sqrt(vertical2 > 0 ? vertical2 : 0);

@@ -1713,7 +1713,7 @@ const Setting kSettings[] = {
     S_INT("comfort_body_distance_cm", dlvr::physical::tuning.bodyDistanceCm, 0, 25,
           "Chest distance (cm)", "VR Comfort", "Set how far behind your eyes the chest sits with Body Position Lock. Increase this distance if the jacket fills your view. Zero targets the eye line."),
     S_INT("comfort_body_return_ms", dlvr::physical::tuning.bodyReturnMs, 0, 500,
-          "Position lock recovery (ms)", "VR Comfort", "Ease back into Body Position Lock after a climb or interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
+          "Position lock recovery (ms)", "VR Comfort", "Ease back into Body Position Lock after a crouch, slide, climb or other interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
     S_INT("comfort_spine_share_pct", dlvr::physical::tuning.spineSharePct, 0, 100,
           "Spine rotation sharing (%)", "VR Comfort", "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
     S_INT("comfort_chest_stability_ms", dlvr::physical::tuning.chestStabilityMs, 0, 250,
@@ -8935,7 +8935,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME18] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME19] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

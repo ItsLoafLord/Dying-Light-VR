@@ -73,13 +73,76 @@ struct Pose {
     float target = 0, twist = 0, assist = 0, tilt = 0, armDelta = 0, shared = 0;
 };
 
+constexpr float minChestUp = .25f;
+
+// The crouch clip can fold the spine far enough that Level or Fit has to
+// yield to the animation. Approach each guard continuously from its safe
+// side. Only the gain is carried through recovery, never a joint or eye.
+struct CrouchLimits {
+    bool active = false;
+    float alignment = 1, position = 1;
+    const char* reason = "none";
+
+    // Cap the proposed continuity weights before they are saved. A quick
+    // return to a safe pose must still respect both recovery sliders.
+    void apply(float& gain, float& recovery, ba::Posture& fit) const
+    {
+        if (!active) { return; }
+        gain = std::fmin(gain,alignment);
+        recovery = std::fmin(recovery,position*fit.contact.weight);
+        // During a crouch, bring clearance and hip compensation back with
+        // the position lock. They must not fill in for a fading axis.
+        fit.contact.weight = recovery;
+    }
+};
+
+inline float Margin(float value, float edge, float width)
+{
+    if (!(value > edge)) { return 0; }
+    if (value >= edge+width) { return 1; }
+    const float t = (value-edge)/width;
+    return t*t*(3-2*t);
+}
+
+inline CrouchLimits CrouchHandoff(const ba::Sample& in, const ba::Posture& p,
+                                 const ba::Contact& live, const physical::Settings& cfg,
+                                 bool fixed, bool jumping)
+{
+    CrouchLimits limits;
+    if (fixed || jumping || !cfg.lockPosition() || !(p.crouch > 0 && p.crouch <= 1) ||
+        !p.contact.sameRig(live) || p.contact.tick != live.tick) { return limits; }
+    limits.active = true;
+    const auto& chest = in.world[ba::Chest];
+    if (cfg.torsoUpright) {
+        float up[] = {chest[0],chest[4],chest[8]};
+        if (!coopik::Norm3(up)) { return limits; } // still rejected by Level
+        // Blend from about 57 degrees to the existing 75.5 degree cutoff.
+        limits.alignment = Margin(up[1],minChestUp,.30f);
+        if (limits.alignment < 1) { limits.reason = "chest-tilt"; }
+    }
+    limits.position = limits.alignment;
+    if (!p.usable(live,true)) { return limits; }
+    const auto& hip = in.world[ba::Hips];
+    const float spine[] = {chest[3]-hip[3],chest[7]-hip[7],chest[11]-hip[11]};
+    // Hip assist rotates both joints around the same vertical axis. These
+    // lengths are invariant, so they can be checked before editing the pose.
+    auto reduce = [&](float value, float edge, const char* reason) {
+        const float safe = Margin(value,edge,.08f);
+        if (safe < limits.position) { limits.position = safe; limits.reason = reason; }
+    };
+    reduce(spine[1],ba::minSpineRise,"spine-rise");
+    reduce(coopik::Len3(spine),ba::minSpineLength,"spine-length");
+    reduce(p.eye[1]-hip[7],ba::minEyeHeight,"eye-height");
+    return limits;
+}
+
 // spine3's local X goes to hspine1, Y faces left and -Z faces forward.
 // Rotate the original columns together to retain scale. A final yaw below
 // removes the small heading change that leveling a tilted pose can introduce.
 inline bool Level(float m[12], float weight, float& tilt)
 {
     float up[] = {m[0],m[4],m[8]};
-    if (!coopik::Norm3(up) || up[1] < .25f) { return false; }
+    if (!coopik::Norm3(up) || up[1] < minChestUp) { return false; }
     float axis[] = {-up[2],0,up[0]};
     const float sine = coopik::Len3(axis);
     if (sine < .00001f) { return true; }
@@ -189,6 +252,7 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
         } else {
             // A centered pose needs no bone edits but still has a live lock.
             out.positionLocked = candidate.positionLocked;
+            out.fitIssue = candidate.fitIssue;
             if (!out.positionLocked && lock.active() && chestFilter) { *chestFilter = {}; }
         }
     } else if (chestFilter) {

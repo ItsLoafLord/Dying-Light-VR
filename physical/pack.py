@@ -84,7 +84,7 @@ motion = [
     ('comfort_body_distance_cm', 'int', 18, 0, 25, 'Chest distance (cm)',
      "Set how far behind your eyes the chest sits with Body Position Lock. Increase this distance if the jacket fills your view. Zero targets the eye line."),
     ('comfort_body_return_ms', 'int', 120, 0, 500, 'Position lock recovery (ms)',
-     "Ease back into Body Position Lock after a climb or interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
+     "Ease back into Body Position Lock after a crouch, slide, climb or other interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
     ('comfort_spine_share_pct', 'int', 65, 0, 100, 'Spine rotation sharing (%)',
      "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
     ('comfort_chest_stability_ms', 'int', 80, 0, 250, 'Chest position stability (ms)',
@@ -175,7 +175,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build18.exe', out)
+shutil.copy2('Build19.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -187,7 +187,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='18', upstream=pins,
+manifest = dict(build='19', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -207,6 +207,7 @@ manifest = dict(build='18', upstream=pins,
                 build15='e2a851fd34ebc9c75f2977e10bb7eaa7e6b6a62e3470b159a7ad66461e1b3557',
                 build16='7527f8eef85718d75a73d5344fe1dcc680ceab0d9bd566ebb8185822952f79ac',
                 build17='4adc4b9afc6704a93d95ae95f5fb0b4cebcdb482364719f3afa25bc67e2068e5',
+                build18='e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)
