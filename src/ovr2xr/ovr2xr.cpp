@@ -1704,10 +1704,20 @@ const Setting kSettings[] = {
           "Upright torso stabilization", "VR Comfort", "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
     S_BOOL("comfort_torso_grab_lock", dlvr::physical::tuning.torsoGrabLock,
           "Lock torso during fixed grabs", "VR Comfort", "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
+    S_BOOL("comfort_body_position_lock", dlvr::physical::tuning.bodyPositionLock,
+          "Body Position Lock", "VR Comfort", "Center your body under your headset as you move and stop. Requires Independent VR torso, Grounded camera and Body Alignment Strength above 0%. Try Body Lock with 0 cm lean for the steadiest fit."),
+    S_INT("comfort_body_side_pct", dlvr::physical::tuning.bodySidePct, 0, 100,
+          "Side-to-side centering (%)", "VR Comfort", "With Body Position Lock on, 100% keeps your torso centered when strafing. Zero keeps the animation's sideways movement."),
+    S_INT("comfort_body_depth_pct", dlvr::physical::tuning.bodyDepthPct, 0, 100,
+          "Forward/back centering (%)", "VR Comfort", "With Body Position Lock on, 100% holds the selected chest distance. Zero keeps the original forward and backward movement."),
+    S_INT("comfort_body_distance_cm", dlvr::physical::tuning.bodyDistanceCm, 0, 25,
+          "Chest distance (cm)", "VR Comfort", "Set how far behind your eyes the chest sits with Body Position Lock. Increase this distance if the jacket fills your view. Zero targets the eye line."),
+    S_INT("comfort_body_return_ms", dlvr::physical::tuning.bodyReturnMs, 0, 500,
+          "Position lock recovery (ms)", "VR Comfort", "Ease back into Body Position Lock after a climb or interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
     S_INT("comfort_spine_share_pct", dlvr::physical::tuning.spineSharePct, 0, 100,
           "Spine rotation sharing (%)", "VR Comfort", "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
     S_INT("comfort_chest_stability_ms", dlvr::physical::tuning.chestStabilityMs, 0, 250,
-          "Chest position stability (ms)", "VR Comfort", "Steady the jacket while looking down, including in a crouch. Larger values slow the return. Zero uses the previous standing fit. Requires Independent VR torso and Chest clearance."),
+          "Chest position stability (ms)", "VR Comfort", "Steady the jacket when looking down. Only the unlocked portion of each axis is smoothed. Zero turns smoothing off. Requires Independent VR torso and Chest clearance."),
     S_INT("comfort_jump_blend_ms", dlvr::physical::tuning.jumpBlendMs, 0, 300,
           "Jump takeoff blend (ms)", "VR Comfort", "Ease the visible torso out on ordinary jumps. Body alignment recovery controls landing. Zero hands off immediately. Vaults, kicks and grabs keep their own animations."),
     S_INT("comfort_reach_assist_cm", dlvr::physical::tuning.reachAssistCm, 0, 10,
@@ -1719,7 +1729,7 @@ const Setting kSettings[] = {
     S_INT("comfort_hip_center_pct", dlvr::physical::tuning.hipCenterPct, 0, 100,
           "Hip centering (%)", "VR Comfort", "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     S_INT("comfort_chest_clearance_cm", dlvr::physical::tuning.chestClearanceCm, 0, 25,
-          "Chest clearance (cm)", "VR Comfort", "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+          "Chest clearance (cm)", "VR Comfort", "When looking down, push the jacket back on the unlocked portion of forward/back motion. At 100% forward/back centering, Chest distance takes over. Zero turns clearance off."),
     S_BOOL("comfort_early_posture", dlvr::physical::tuning.earlyPosture,
           "Body fit while calibrating", "VR Comfort", "Allow hip centering and chest clearance on solid ground while Grounded camera waits for calibration. Requires Body Lock with 0 cm lean and Body Alignment Strength above 0%."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
@@ -8925,7 +8935,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME17] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME18] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

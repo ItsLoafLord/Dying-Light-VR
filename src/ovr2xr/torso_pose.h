@@ -122,7 +122,7 @@ inline bool ShareTurn(const ba::Sample& in, ba::Result& out, float angle)
 inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
                     const physical::Settings& cfg, float gain, const ba::Posture& posture,
                     ba::Contact live, ba::Result& out, Pose& pose,
-                    ba::ChestFilter* chestFilter = nullptr, float dt = 0)
+                    ba::ChestFilter* chestFilter = nullptr, float dt = 0, float positionGain = 1)
 {
     pose = {};
     if (!ba::ReadPose(in,pivot,1,out)) { return false; }
@@ -171,15 +171,25 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
     // Reuse the existing positional fit once. Its lower links follow the
     // hip turn. The chest retains its independent heading during the bend.
     bool bent = false;
-    if (!aim.fixed && posture.usable(live)) {
+    ba::Position lock{};
+    if (cfg.lockPosition() && positionGain > 0 && positionGain <= 1) {
+        lock = {positionGain*physical::Percent(cfg.bodySidePct),
+                positionGain*physical::Percent(cfg.bodyDepthPct),
+                .01f*physical::Limit(float(cfg.bodyDistanceCm),0,25)};
+    }
+    if (!aim.fixed && posture.usable(live,lock.active())) {
         auto p = posture;
         p.bodyYaw += pose.armDelta;
         auto candidate = out;
         candidate.turn = pose.assist;
         const float fit = std::fmin(gain,p.contact.weight)*physical::Percent(cfg.alignmentPct);
-        if (ba::Fit(in,pivot,p,fit,candidate,chestFilter,dt,cfg.chestStabilityMs)) {
+        if (ba::Fit(in,pivot,p,fit,candidate,chestFilter,dt,cfg.chestStabilityMs,lock)) {
             out=candidate;
             bent=true;
+        } else {
+            // A centered pose needs no bone edits but still has a live lock.
+            out.positionLocked = candidate.positionLocked;
+            if (!out.positionLocked && lock.active() && chestFilter) { *chestFilter = {}; }
         }
     } else if (chestFilter) {
         *chestFilter = {};

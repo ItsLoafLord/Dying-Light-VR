@@ -75,10 +75,20 @@ motion = [
      "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
     ('comfort_torso_grab_lock', 'bool', 1, 0, 1, 'Lock torso during fixed grabs',
      "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
+    ('comfort_body_position_lock', 'bool', 1, 0, 1, 'Body Position Lock',
+     "Center your body under your headset as you move and stop. Requires Independent VR torso, Grounded camera and Body Alignment Strength above 0%. Try Body Lock with 0 cm lean for the steadiest fit."),
+    ('comfort_body_side_pct', 'int', 100, 0, 100, 'Side-to-side centering (%)',
+     "With Body Position Lock on, 100% keeps your torso centered when strafing. Zero keeps the animation's sideways movement."),
+    ('comfort_body_depth_pct', 'int', 100, 0, 100, 'Forward/back centering (%)',
+     "With Body Position Lock on, 100% holds the selected chest distance. Zero keeps the original forward and backward movement."),
+    ('comfort_body_distance_cm', 'int', 18, 0, 25, 'Chest distance (cm)',
+     "Set how far behind your eyes the chest sits with Body Position Lock. Increase this distance if the jacket fills your view. Zero targets the eye line."),
+    ('comfort_body_return_ms', 'int', 120, 0, 500, 'Position lock recovery (ms)',
+     "Ease back into Body Position Lock after a climb or interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
     ('comfort_spine_share_pct', 'int', 65, 0, 100, 'Spine rotation sharing (%)',
      "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
     ('comfort_chest_stability_ms', 'int', 80, 0, 250, 'Chest position stability (ms)',
-     "Steady the jacket while looking down, including in a crouch. Larger values slow the return. Zero uses the previous standing fit. Requires Independent VR torso and Chest clearance."),
+     "Steady the jacket when looking down. Only the unlocked portion of each axis is smoothed. Zero turns smoothing off. Requires Independent VR torso and Chest clearance."),
     ('comfort_jump_blend_ms', 'int', 120, 0, 300, 'Jump takeoff blend (ms)',
      "Ease the visible torso out on ordinary jumps. Body alignment recovery controls landing. Zero hands off immediately. Vaults, kicks and grabs keep their own animations."),
     ('comfort_reach_assist_cm', 'int', 4, 0, 10, 'Weapon shoulder reach (cm)',
@@ -90,7 +100,7 @@ motion = [
     ('comfort_hip_center_pct', 'int', 100, 0, 100, 'Hip centering (%)',
      "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     ('comfort_chest_clearance_cm', 'int', 18, 0, 25, 'Chest clearance (cm)',
-     "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+     "When looking down, push the jacket back on the unlocked portion of forward/back motion. At 100% forward/back centering, Chest distance takes over. Zero turns clearance off."),
     ('comfort_early_posture', 'bool', 1, 0, 1, 'Body fit while calibrating',
      "Allow hip centering and chest clearance on solid ground while Grounded camera waits for calibration. Requires Body Lock with 0 cm lean and Body Alignment Strength above 0%."),
     ('comfort_stand_follow_ms', 'int', 30, 0, 250, 'Standing catch-up (ms)',
@@ -165,7 +175,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build17.exe', out)
+shutil.copy2('Build18.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -177,7 +187,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='17', upstream=pins,
+manifest = dict(build='18', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -196,6 +206,7 @@ manifest = dict(build='17', upstream=pins,
                 build14='3fd4f89ee581a4372f59d9c445382e83da62e39d83c4bde83d4e69fcaf0a093d',
                 build15='e2a851fd34ebc9c75f2977e10bb7eaa7e6b6a62e3470b159a7ad66461e1b3557',
                 build16='7527f8eef85718d75a73d5344fe1dcc680ceab0d9bd566ebb8185822952f79ac',
+                build17='4adc4b9afc6704a93d95ae95f5fb0b4cebcdb482364719f3afa25bc67e2068e5',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

@@ -49,6 +49,11 @@ int main(int argc, char** argv)
         {"comfort_torso_twist_deg","35",70},
         {"comfort_torso_upright","1",1},
         {"comfort_torso_grab_lock","1",1},
+        {"comfort_body_position_lock","1",1},
+        {"comfort_body_side_pct","100",100},
+        {"comfort_body_depth_pct","100",100},
+        {"comfort_body_distance_cm","18",25},
+        {"comfort_body_return_ms","120",500},
         {"comfort_spine_share_pct","65",100},
         {"comfort_chest_stability_ms","80",250},
         {"comfort_jump_blend_ms","120",300},
@@ -167,5 +172,24 @@ int main(int argc, char** argv)
         CHECK(CurrentValue(*direction,cfg) == "0" && CurrentValue(*stand,cfg) == "12");
         CHECK(CurrentValue(*anim,cfg) == "1" && CurrentValue(*lean,cfg) == "0");
     }
-    std::cout << "Build 17 defaults, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    // The visible body and physical roomscale locks have independent toggles.
+    for (const char* active : {"1", "0", "1"}) {
+        cfg = ApplyEdits(cfg, rows, {{"comfort_body_position_lock",active}});
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_position_lock"),cfg) == active);
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_side_pct"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_depth_pct"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_body_lock"),cfg) == "1");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_vr_torso"),cfg) == "1");
+        CHECK(CurrentValue(*hips,cfg) == "42" && CurrentValue(*chest,cfg) == "11");
+    }
+    cfg = ApplyEdits(cfg, rows, {{"comfort_body_side_pct","69"}, {"comfort_body_depth_pct","43"},
+                                 {"comfort_body_distance_cm","30"}, {"comfort_body_return_ms","600"}});
+    CHECK(CurrentValue(*FindRow(rows,"comfort_body_side_pct"),cfg) == "69");
+    CHECK(CurrentValue(*FindRow(rows,"comfort_body_depth_pct"),cfg) == "43");
+    CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
+    CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
+    CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
+    std::cout << "Build 18 defaults, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

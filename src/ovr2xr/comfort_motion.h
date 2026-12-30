@@ -16,6 +16,11 @@ struct Settings {
     int torsoTwistDeg = 35;
     bool torsoUpright = true;
     bool torsoGrabLock = true;
+    bool bodyPositionLock = true;
+    int bodySidePct = 100;
+    int bodyDepthPct = 100;
+    int bodyDistanceCm = 18;
+    int bodyReturnMs = 120;
     int spineSharePct = 65;
     int chestStabilityMs = 80;
     int jumpBlendMs = 120;
@@ -49,6 +54,12 @@ struct Settings {
     bool allowRotation = false;
     bool stairs = true;
     bool lockAnimation = true;
+
+    bool lockPosition() const
+    {
+        return bodyPositionLock && vrTorso && groundAnchor && lockAnimation && !eyeAnchor &&
+               alignmentPct > 0 && strength > 0 && (bodySidePct > 0 || bodyDepthPct > 0);
+    }
 };
 inline Settings tuning{};
 

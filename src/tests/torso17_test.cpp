@@ -76,6 +76,7 @@ static void sharing()
 static void stability()
 {
     physical::Settings cfg;
+    cfg.bodyPositionLock=false; // Verify the original unlocked animation filter.
     CHECK(cfg.spineSharePct==65 && cfg.chestStabilityMs==80 && cfg.jumpBlendMs==120);
     CHECK(cfg.reachAssistCm==4 && cfg.elbowStability);
     for (int hz : {60,72,80,90,120,144}) {

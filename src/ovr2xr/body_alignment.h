@@ -118,12 +118,12 @@ struct Posture {
         return weight;
     }
 
-    bool usable(const Contact& live) const
+    bool usable(const Contact& live, bool position = false) const
     {
         return live.sameRig(contact) && live.tick == contact.tick &&
                contact.weight > 0 && contact.weight <= 1 && down >= -1 && down <= 1 &&
                std::isfinite(bodyYaw) && neckX*neckX + neckZ*neckZ <= .09f &&
-               (centerPct > 0 || clearanceCm > 0);
+               (position || centerPct > 0 || clearanceCm > 0);
     }
 };
 
@@ -140,6 +140,7 @@ struct Result {
     float chest[12]{}, top[12]{}, hips[12]{};
     float before = 0, turn = 0, centerX = 0, centerZ = 0, bend = 0, clearance = 0;
     bool aligned = false, fitted = false, shared = false;
+    bool positionLocked = false, positionLimited = false;
     const char* issue = nullptr;
     bool reject(const char* why) { issue = why; return false; }
 };
@@ -187,8 +188,15 @@ struct ChestFilter {
     }
 };
 
+// Fraction of the animation to replace on each horizontal axis.
+// No world-space target persists from one update to the next.
+struct Position {
+    float side = 0, depth = 0, distance = 0;
+    bool active() const { return side > 0 || depth > 0; }
+};
+
 inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float strength, Result& out,
-                ChestFilter* filter = nullptr, float dt = 0, int stabilityMs = 0)
+                ChestFilter* filter = nullptr, float dt = 0, int stabilityMs = 0, Position lock = {})
 {
     if (!(strength > 0 && strength <= 1) || !Valid(in.world[Upper]) ||
         !NearPivot(in.world[Upper],pivot,.8f)) { return false; }
@@ -200,6 +208,7 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     // turns. Move the hips by only that component, never by the raw HMD
     // position. Column 1 faces left. Forward is (-left.z, 0, left.x).
     const float len = std::hypot(out.chest[1],out.chest[9]);
+    if (!(len > .25f)) { return false; }
     const float lx=out.chest[1]/len, lz=out.chest[9]/len;
     const float s=std::sin(p.bodyYaw), c=std::cos(p.bodyYaw);
     const float scale = strength * p.hipScale * (p.centerPct > 100 ? 1.f : p.centerPct > 0 ? p.centerPct*.01f : 0);
@@ -207,11 +216,25 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     const float forward = (p.neckX*s + p.neckZ*c)*scale;
     const float radius = std::hypot(left,forward);
     const float cap = radius > .10f ? .10f/radius : 1.f;
-    const float x = (left*lx-forward*lz)*cap, z = (left*lz+forward*lx)*cap;
+    float x = (left*lx-forward*lz)*cap, z = (left*lz+forward*lx)*cap;
+
+    // The pelvis follows the current walk origin plus neck compensation.
+    // Cancel only drift along enabled axes. Never move collision or
+    // translate the pelvis to chase a tracked lean. Keep crouch leg travel.
+    if (lock.active()) {
+        const float hx = out.hips[3]-pivot[0], hz = out.hips[11]-pivot[2];
+        const float side = (hx*lx+hz*lz)*lock.side;
+        const float rear = (hx*lz-hz*lx)*lock.depth;
+        const float drift = std::hypot(side,rear);
+        const float weight = strength*p.hipScale;
+        const float bounded = drift > .18f ? .18f/drift : 1.f;
+        x -= (side*lx+rear*lz)*bounded*weight;
+        z -= (side*lz-rear*lx)*bounded*weight;
+        out.positionLimited = bounded < 1 && weight > 0;
+    }
 
     // Ease in between 20 and 45 degrees below level. Only push the
-    // chest away while it intrudes. Preserve the existing arm reach as
-    // far as possible and retain the animated sideways stride.
+    // chest away while it intrudes on the unlocked part of the pose.
     float t = (p.down-std::sin(20*rad))/(std::sin(45*rad)-std::sin(20*rad));
     t = t<0 ? 0 : t>1 ? 1 : t;
     const float gap = -dx*lz + dz*lx;
@@ -219,10 +242,22 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     const float blend = target>0 ? strength*t*t*(3-2*t) : 0;
     float back = gap<target ? (target-gap)*blend : 0;
     float sideways = 0;
+    const float lateral = -dx*lx-dz*lz;
     if (filter) {
-        filter->step(p.contact,dt,stabilityMs,gap,-dx*lx-dz*lz,blend,back,sideways);
+        if (lock.side >= 1 && lock.depth >= 1) { *filter = {}; }
+        else { filter->step(p.contact,dt,stabilityMs,gap,lateral,blend,back,sideways); }
     }
-    if (std::fabs(x)+std::fabs(z)+back+std::fabs(sideways) < .0001f) { return false; }
+    if (lock.active()) {
+        // Project the corrected eye onto the solved horizontal chest axes.
+        // At full gain this cancels a persistent offset as well as sway,
+        // even after the stick returns to neutral.
+        sideways = sideways*(1-lock.side) - lateral*strength*lock.side;
+        back = back*(1-lock.depth) + (lock.distance-gap)*strength*lock.depth;
+    }
+    if (std::fabs(x)+std::fabs(z)+std::fabs(back)+std::fabs(sideways) < .0001f) {
+        out.positionLocked = lock.active();
+        return false;
+    }
 
     // Aim from the shifted hips to the original chest position, with
     // extra clearance only if needed. Preserve the hip-to-chest length.
@@ -237,7 +272,10 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     float axis[3];
     coopik::Cross3(from,to,axis);
     float angle = std::atan2(coopik::Len3(axis),coopik::Dot3(from,to));
-    if (angle > 25*rad) { angle = 25*rad; }
+    if (angle > 25*rad) {
+        angle = 25*rad;
+        if (lock.active()) { out.positionLimited = true; }
+    }
     const float k = coopik::Norm3(axis) ? std::sin(angle*.5f) : 0;
     const float q[] = {axis[0]*k,axis[1]*k,axis[2]*k,std::cos(angle*.5f)};
 
@@ -265,8 +303,10 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     // additional forward clearance actually achieved by the chest.
     const float after = -(p.eye[0]-out.chest[3])*lz + (p.eye[2]-out.chest[11])*lx;
     out.clearance = back>0 && after>gap ? after-gap : 0.f;
-    return coopik::LocalFromWorld(out.hips,spine,out.local.m[Spine]) &&
-           coopik::LocalFromWorld(parent,out.chest,out.local.m[Chest]);
+    if (!coopik::LocalFromWorld(out.hips,spine,out.local.m[Spine]) ||
+        !coopik::LocalFromWorld(parent,out.chest,out.local.m[Chest])) { return false; }
+    out.positionLocked = lock.active();
+    return true;
 }
 
 // Both pose modes share the same hierarchy, scale and camera checks.

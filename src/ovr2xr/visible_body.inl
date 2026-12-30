@@ -66,6 +66,7 @@ Rig rig;
 ba::Contact contact;
 ba::Posture posture;
 jump17::Continuity continuity;
+jump17::Continuity position;
 torso::Filter headingFilter;
 ba::ChestFilter chestFilter;
 
@@ -79,7 +80,9 @@ void Begin(void* ent)
     contact = {};
     posture = {};
     if (!rig.model) { return; }
-    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; headingFilter = {}; chestFilter = {}; return; }
+    if (!rig.current() || PlgStale()) {
+        rig = {}; continuity = {}; position = {}; headingFilter = {}; chestFilter = {}; return;
+    }
     if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
     if (!rig.edits.restore([](int i,float* m) { return rig.read(i,m); },
                            [](int i,const float* m) { return rig.write(i,m); })) {
@@ -147,6 +150,8 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     // Commit the next weight only if the pose is verified or already aligned.
     auto next = continuity;
     continuity = {};
+    auto nextPosition = position;
+    position = {};
     auto chest = chestFilter;
     chestFilter = {};
     auto filter = headingFilter;
@@ -196,7 +201,18 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         const auto goal = filter.step(frame,cfg,aim.target,now,follow::g_motionDt);
         trace.headTarget = goal.head/ba::rad;
         trace.bodyTarget = goal.body/ba::rad;
-        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose,&chest,follow::g_motionDt);
+        // A fresh fit is required on every tick. Release the position
+        // constraint even for a stationary grip that allows a visual turn.
+        // Run recovery in parallel with alignment, without double fading.
+        float fraction = 0;
+        if (!stationary && cfg.lockPosition() && posture.usable(now,true)) {
+            const float recovery = nextPosition.advance(now,stamp,follow::g_motionDt,cfg.bodyReturnMs,
+                                                        uncertain,contact,jumping,cfg.jumpBlendMs);
+            const float fit = std::fmin(trace.gain,posture.contact.weight);
+            fraction = std::fmin(1.f,recovery/fit);
+        }
+        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose,&chest,
+                                follow::g_motionDt,fraction);
         trace.target = pose.target/ba::rad;
     } else {
         change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);
@@ -217,6 +233,28 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         },result.fitted,stationary,result.shared);
     if (!ok) { return "rollback"; }
     continuity = next;
+    if (result.positionLocked) {
+        position = nextPosition;
+        trace.positionGain = std::fmin(nextPosition.body.last.weight,std::fmin(trace.gain,posture.contact.weight))
+                             * physical::Percent(cfg.alignmentPct);
+        trace.positionLimited = result.positionLimited;
+    }
+    // Same-tick distances after verification. Do not use the renderer's
+    // previous view to measure this update, or feed metrics into the solve.
+    if ((cfg.correctionLog || cfg.motionTrace) && independent && !stationary && posture.usable(now,true)) {
+        const auto& m = change ? result.chest : sample.world[ba::Chest];
+        const float length = std::hypot(m[1],m[9]);
+        if (length > .25f && std::isfinite(posture.eye[0]) && std::isfinite(posture.eye[2])) {
+            const float lx=m[1]/length, lz=m[9]/length;
+            const float cx=m[3]-posture.eye[0], cz=m[11]-posture.eye[2];
+            const float ex=posture.eye[0]-pivot[0], ez=posture.eye[2]-pivot[2];
+            trace.chestLeft = cx*lx+cz*lz;
+            trace.chestBack = cx*lz-cz*lx;
+            trace.eyeLeft = ex*lx+ez*lz;
+            trace.eyeForward = ez*lx-ex*lz;
+            trace.measured = true;
+        }
+    }
     if (independent) {
         headingFilter = filter;
         chestFilter = chest;
