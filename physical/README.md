@@ -1,14 +1,16 @@
-# Dying Light VR 1.2.7 · Build 22 VR menu fix
+# Dying Light VR 1.2.7 · Build 23 Desktop Camera
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 22 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+This unofficial Windows x64 ZIP includes a custom launcher with **Desktop Camera**. **Set up 1.2.7** opens the original launcher for first-time setup. **Open launcher** opens the custom one. The installer, fork launcher and replacement DLL are unsigned. First-time setup downloads official game data and runtime files. No PowerShell scripts are required.
 
-## New in Build 22
+## New in Build 23
 
-Leave **Use Build 22 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. Build 22 fixes a null setting name on first opening the headset menu. All 68 entries across 11 VR Comfort sections have a compiled layout check. Desktop mirror is available with its viewer sliders and also under Anti-Aliasing. Eye placement, movement and the three blur defaults are unchanged from Build 21.
+Close the game and launcher. Choose **Apply Build 23** with **Use Build 23 VR Comfort defaults** unchecked. This keeps your existing profile except that the previous minimum HUD follow angle of 15° moves to 1°. Other saved angles, wait time and glide time stay as set. A local Build 21 Vectors or Build 22 can upgrade directly if the installed DLL, launcher schema and backup marker agree. Keep the original backup intact if verification fails.
 
-Close the game and launcher, apply Build 22 and hold L3 + R3 for two seconds in game. Open VR Comfort, check Desktop viewer, switch between Basic and Advanced, then close and reopen. The first open writes `[MENU22] mapped 68 settings across 11 VR Comfort sections` to `dlvr_ovr2xr.log`.
+Hold L3 + R3 for two seconds in game, then select **Desktop Camera**. Its nine settings are also available through **Build23.exe → Open launcher → Desktop Camera** while the game is closed. The original launcher still shows them in VR Comfort. The first headset menu open logs `[MENU23] mapped 68 settings, 9 on Desktop Camera`.
 
-A local Build 21 Vectors installation can upgrade directly when its saved installer marker, DLL and complete launcher schema agree. If verification fails, keep the original backup and the previous package intact. Do not edit the backup marker.
+### HUD follow
+
+Select **HUD → HUD panel → HUD follow: turn angle** in the headset or **Config → HUD panel** in the launcher. Choose 1° to 120°. The new default is 1°. For a quick response set **wait** to 0 ms. The **glide time** controls how long the HUD takes to catch up. At angles below 15°, the panel keeps following a continuous turn after the initial glide. Raise the angle if small glances move the panel too often. Character turning and torso alignment retain their own thresholds. A fixed grip can still hold the character while the HUD follows your head.
 
 ### Eye clearance
 
@@ -16,12 +18,13 @@ A local Build 21 Vectors installation can upgrade directly when its saved instal
 
 The adjustment follows your horizontal look direction. It moves the tracked hand reference by the same amount so your weapon stays aligned. It requires an active Grounded camera and yields to fixed grips, vehicles, scripted cameras and menus. Movement, the torso target and the existing stabilization settings stay the same. In the logs, `viewForwardMm` is the extra clearance applied on that update.
 
-### Desktop viewer
+### Desktop Camera
 
 Leave **Desktop mirror** and **Stabilized desktop viewer** on to see the right eye in the existing game window. The viewer smooths rotation and fits the image inside the rendered eye. It keeps the existing 60 fps mirror cap. It does not change tracking or create a second window. Headset-only overlays may be absent. The original mirror handles menus and serves as a fallback if the effect cannot run.
 
-| VR Comfort control | Default | Adjustment |
+| Desktop Camera control | Default | Adjustment |
 | --- | --- | --- |
+| Desktop mirror | On | Show the right eye in the existing game window. |
 | Stabilized desktop viewer | On | Turn off to compare with the original desktop mirror. |
 | Desktop smoothing | 50% | Use 0–100%. Higher values follow turns more slowly. |
 | Desktop horizontal FOV | 90° | Request 50–120°. The actual field of view may be narrower to keep all four corners in the selected eye. |
@@ -31,11 +34,15 @@ Leave **Desktop mirror** and **Stabilized desktop viewer** on to see the right e
 | Level desktop horizon | Off | Turn on to reduce roll within the available image. |
 | Desktop 16:9 framing | On | Fit widescreen inside the window with black bars as needed. Turn off to fill the window. |
 
+**16:9 framing** fits the delivered image once. A 2560 × 1440 window uses the full frame. A 4992 × 2688 stereo-sized capture with a 2496 × 2688 client uses narrow side bars. Turn framing off to fill the output at its native aspect.
+
+**Horizontal FOV** requests 50° to 120°. The headset tab shows the last actual gameplay FOV. Close the menu and resume play before checking a new value. The available eye image limits the widest FOV. With an asymmetric right eye, wider angles shift the desktop view slightly toward the outer edge. Try 75° if you want a more centered capture, or 90° for a wider view. Neither setting changes what you see in the headset.
+
 Running blur uses the depth of each surface and the distance the camera traveled between frames. It increases naturally with speed. Object blur reads the engine motion vectors used by the DLSS path before camera motion is added. This lets you turn your head without adding turn blur. The viewer protects the center and fades both effects near your hands. Surfaces without useful motion vectors may stay sharp.
 
 Compare a corridor sprint with a moving enemy crossing the edge of the picture while standing still. Look for `[VIEWER21] first matched scene` and a positive `vectorDraws` count in `dlvr_ovr2xr.log`. If the eye, depth, motion or camera data cannot be matched, the viewer skips running and object blur. It also skips both during alternate-eye rendering. To stop the extra texture copies, set running and object blur to 0%. Turn blur works independently.
 
-Check the monitor during a slow pan, a quick head turn and a menu open and close. In `dlvr_ovr2xr.log`, `[VIEWER21]` reports the active framing and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
+Check the monitor during a slow pan, a quick head turn and a menu open and close. In `dlvr_ovr2xr.log`, `[VIEWER23]` reports the output aspect, framing and requested and effective FOV and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
 
 ## Reach and holsters
 
@@ -114,23 +121,23 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build22.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build23.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 21 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 22** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 22** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 22**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 22 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 23** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 23** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 23**. If already on 1.2.7, use Launch Flat directly. |
 
-Leave **Use Build 22 VR Comfort defaults** unchecked to keep saved values. Checking the box resets eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
+Leave **Use Build 23 VR Comfort defaults** unchecked to keep saved values. Checking the box resets HUD follow angle, eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 22. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 23. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 22** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
+**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 23** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
 
 **Co-op** requires the same 1.2.7 mod data on each PC. Have the VR player host a private session and invite the friend. Use the same ZIP on both VR PCs. For tracked arms, enable **Show my arms to co-op players**. Match the build ID in **Co-op.txt** to the current `[COOPNET] INSTALLED` line in each VR player's `dlvr_ovr2xr.log`. Two copies can both show 1.2.7 in the launcher while running different VR layers. Test a wave with each hand, a ledge grab and a reconnect. A flat player can skip the VR pose check. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 20 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 22 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -191,14 +198,6 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Control | Default | Range |
 | --- | --- | --- |
 | Eye forward | 15 mm | 0–40 mm |
-| Stabilized desktop viewer | On | On or off |
-| Desktop smoothing | 50% | 0–100% |
-| Desktop horizontal FOV | 90° | 50–120° |
-| Desktop running blur | 55% | 0–100% |
-| Desktop object blur | 35% | 0–100% |
-| Desktop turn blur | 0% | 0–100% |
-| Level desktop horizon | Off | On or off |
-| Desktop 16:9 framing | On | On or off |
 | Body Lock | On | On or off |
 | Body Lock lean limit | 0 cm | 0–25 cm |
 | Body Alignment Strength | 100% | 0–100% |

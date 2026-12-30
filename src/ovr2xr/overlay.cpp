@@ -31,6 +31,8 @@
 #include "settings.h"
 #include "roomscale.h"
 #include "comfort_groups.h"
+#include "../common/desktop_camera_groups.h"
+#include "deskmirror.h"
 #include "ground_anchor.h"
 #include "uipanel.h"      // UiHudPanel / uipanel::HudRecentre - the "Re-centre the HUD panel" button; WheelFrame (the fists badge)
 #include "fistswap.h"     // FistSwapBadges - the weapon wheel's fists + drop badges (traces 20261202_1545 / _1640)
@@ -78,6 +80,7 @@ constexpr int kPanelH = 800;
 constexpr int kMenuH = 1000;
 void DrawDlssTab();
 void DrawComfortTab();
+void DrawDesktopTab();
 void DrawHudTab();        // BETA: every ui_ setting + the Wrist HUD (Jay 2026-11-13: its own tab, after VR Comfort)
 void DrawControlsTab();
 void DrawCheatsTab();     // BETA: the cheats (Jay 2026-12-04), last tab; single-player only
@@ -105,6 +108,7 @@ const TabDef kTabs[] = {
     // Jay 2026-11-13: "All the HUD items, including everything that sits in 'UI Master Control' in VR Comfort, will be moved to
     // it's own new HUD/UI Tab" + "After VR Comfort". Name art: dlvr\menu\tab_name_hud.png (Jay's, 228 x 40).
     { "HUD",                 DrawHudTab },
+    { "Desktop Camera",      DrawDesktopTab },
     { "Anti-Aliasing",       DrawDlssTab },   // renamed from "DLSS", Jay 2026-09-26 (PROPOSAL-FSR §8)
     { "Controls",            DrawControlsTab },   // user rebinding, plan 2026-10-28-controls-rebind Task 6
     // Jay 2026-12-04: "a tab for people to just mess around in the game" (plan 2026-12-04-cheats-tab; trace 20261205_1117).
@@ -1373,7 +1377,7 @@ void ServiceCapture()
 // the window's content width (see below) - the per-name widths overflowed the panel once all five names were images.
 void DrawTabStrip()
 {
-    const float tabH = 56.0f, gap = 6.0f, pad = 24.0f;
+    const float tabH = 56.0f, gap = 6.0f, pad = 12.0f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     float x = origin.x;
@@ -1401,7 +1405,9 @@ void DrawTabStrip()
             ArtFit(dl, nm, c, (std::min)(228.0f, nameMaxW), 40.0f, col);
         } else {
             const ImVec2 ts = ImGui::CalcTextSize(kTabs[i].name);
-            dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), col, kTabs[i].name);
+            const float fit = (std::min)(1.0f, nameMaxW / (std::max)(ts.x, 1.0f));
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * fit,
+                        ImVec2(c.x - ts.x * fit * 0.5f, c.y - ts.y * fit * 0.5f), col, kTabs[i].name);
         }
         ImGui::PopID();
     }
@@ -1729,7 +1735,7 @@ void DrawOneSetting(const Setting& st, int index)
     } else {
         float* v = static_cast<float*>(st.value);
         RowSliderF(name, hidden, v, st.lo, st.hi, "%.2f", st.help, st.restart);
-        ArrowStepFocusedSlider(v, st.lo, st.hi, (st.hi - st.lo) * 0.01f);
+        ArrowStepFocusedSlider(v, st.lo, st.hi, strcmp(st.key, "ui_hud_follow_deg") == 0 ? 1.0f : (st.hi - st.lo) * 0.01f);
     }
     if (held) {
         ImGui::EndDisabled();
@@ -1775,7 +1781,7 @@ constexpr const char* kComfortGroup = "VR Comfort";
 // with NO error. A prefix rule would file them under Diagnostic, next to
 // switches that are genuinely safe to toggle, which is precisely the mistake
 // this project has already paid for by naming them `diag_`.
-enum class Tab { Settings, Camera, Dlss, Rigging, Diagnostic, Aim, Bindings, Comfort, Hud, Cheats };
+enum class Tab { Settings, Camera, Dlss, Rigging, Diagnostic, Aim, Bindings, Comfort, Hud, Desktop, Cheats };
 
 bool KeyHasPrefix(const char* key, const char* prefix)
 {
@@ -1790,10 +1796,9 @@ Tab TabForSetting(const Setting& st)
     if (KeyHasPrefix(st.key, "ui_")) { return Tab::Hud; }
     // the in-world prompt's switch keeps its key (on disk; the bootstrap reads it by name) - filed with ui_prompt_* (trace 20261123_1730)
     if (strcmp(st.key, "inworld_prompts") == 0) { return Tab::Hud; }
-    // Jay 2026-12-04: Alternate Frame Warp + the desktop mirror moved to the Anti-Aliasing tab (DrawDlssTab draws them by key; trace
-    // docs/traces/20261204_1450_aa_tab_afw_mirror.md). BEFORE the group test, like ui_: they stay in "VR Comfort" so BETA lean keeps
-    // their text. Nothing in this tree draws a generic Tab::Dlss list, so this only takes them off the VR Comfort tab.
-    if (strcmp(st.key, "afw_enable") == 0 || strcmp(st.key, "mirror") == 0) { return Tab::Dlss; }
+    // Preserve the existing config keys and BETA labels while moving their rows.
+    if (camera_ui::Group(st.key) != camera_ui::CameraSection::Other) { return Tab::Desktop; }
+    if (strcmp(st.key, "afw_enable") == 0) { return Tab::Dlss; }
     // THE CHEATS TAB (Jay 2026-12-04; trace docs/traces/20261205_1117_cheats_tab_shell.md): every cheat_ key, and skill_unlock moved
     // from VR Comfort. BEFORE the group test, like ui_: they stay in "VR Comfort" so BETA lean keeps their text.
     // tools/settings_schema.py reads the cheat_ rule below (launcher: hidden - the cheats are in-game only).
@@ -2532,6 +2537,7 @@ const char* PositionLockConflict()
 struct ComfortLayout {
     std::vector<std::vector<int>> rows;
     std::vector<bool> grouped;
+    std::vector<int> desktop;
     ComfortLayout()
     {
         int count = 0;
@@ -2544,10 +2550,9 @@ struct ComfortLayout {
                 if (!key) { break; }
                 for (int i = 0; i < count; ++i) {
                     if (!all[i].key || strcmp(all[i].key, key) != 0) { continue; }
-                    // The mirror toggle remains on Anti-Aliasing and is also
-                    // the master switch beside the VR Comfort viewer sliders.
-                    if (!all[i].locked && (TabForSetting(all[i]) == Tab::Comfort || strcmp(key, "mirror") == 0)) {
-                        indices.push_back(i);
+                    const Tab tab = TabForSetting(all[i]);
+                    if (!all[i].locked && (tab == Tab::Comfort || tab == Tab::Desktop)) {
+                        (tab == Tab::Desktop ? desktop : indices).push_back(i);
                         grouped[i] = true;
                         ++mapped;
                     }
@@ -2555,9 +2560,44 @@ struct ComfortLayout {
                 }
             }
         }
-        LOG("overlay: [MENU22] mapped %d settings across %d VR Comfort sections", mapped, static_cast<int>(rows.size()));
+        LOG("overlay: [MENU23] mapped %d settings, %d on Desktop Camera", mapped, static_cast<int>(desktop.size()));
     }
 };
+
+const ComfortLayout& MenuLayout()
+{
+    static const ComfortLayout layout;
+    return layout;
+}
+
+void DrawDesktopTab()
+{
+    using camera_ui::CameraSection;
+    int count = 0;
+    const Setting* registry = AllSettings(count);
+    const auto& desktop = MenuLayout().desktop;
+    const auto group = [&](const char* heading, CameraSection section) {
+        MenuHeading(heading);
+        for (int i : desktop) {
+            if (i >= count || camera_ui::Group(registry[i].key) != section) { continue; }
+            DrawOneSetting(registry[i], i);
+        }
+    };
+    group("Framing", CameraSection::Framing);
+    ImGui::PushFont(g_descFont, 0.0f);
+    const float actual = deskmirror::EffectiveHFov();
+    if (!desktop21::tuning.enabled) {
+        ImGui::TextWrapped("Turn on the stabilized viewer to use framing, smoothing and motion blur.");
+    } else if (actual > 0.f) {
+        ImGui::TextWrapped("Last gameplay FOV %.1f degrees. The right eye limits the widest view.", static_cast<double>(actual));
+    } else {
+        ImGui::TextWrapped("Enable both switches and return to gameplay to check the actual horizontal FOV.");
+    }
+    ImGui::PopFont();
+    group("Stabilization", CameraSection::Stabilization);
+    group("Motion blur", CameraSection::Blur);
+    SaveSettingsIfChanged();
+}
 
 void DrawComfortTab()
 {
@@ -2587,7 +2627,7 @@ void DrawComfortTab()
         }
         return false;
     };
-    static const ComfortLayout layout;
+    const auto& layout = MenuLayout();
     int registryCount = 0;
     const Setting* registry = AllSettings(registryCount);
     ImGui::TextWrapped("Turn physically. Movement direction sets how far you can glance without steering.");
@@ -3117,8 +3157,7 @@ void DrawDlssTab()
     ImGui::PushFont(g_descFont, 0.0f);
     ImGui::TextWrapped("Anti-aliasing for the game's own image - in the headset, two eyes and two "
                        "histories. Choose the method below; the options under it follow the method.");
-    ImGui::TextColored(kAmber, "Changes on this tab take effect after a restart - except Alternate Frame Warp, "
-                               "Desktop mirror and sharpening, which are live.");
+    ImGui::TextColored(kAmber, "Changes on this tab take effect after a restart - except Alternate Frame Warp and sharpening.");
     ImGui::PopFont();
     MenuDivider();   // was ImGui::Separator; this tab's SeparatorText headings are MenuHeading (2026-11-12, BioShock-style layout)
 
@@ -3144,37 +3183,16 @@ void DrawDlssTab()
         }
     }
 
-    // ALTERNATE FRAME WARP + DESKTOP MIRROR (Jay 2026-12-04: "both AFW & the Desktop mirror are going to be moved into that tab",
-    // "Between Texture sharpness & AA", "AFW first, then the mirror. Both are live toggles"; trace
-    // docs/traces/20261204_1450_aa_tab_afw_mirror.md). Drawn by key with the VR Comfort tab's own row (DrawOneSetting); TabForSetting
-    // files them as Tab::Dlss so VR Comfort no longer draws them. A change saves at once: SaveSettingsIfChanged runs SyncFollowers,
-    // which carries afw_enable to afw_alt_eye / afw_rebuild (the VR Comfort tab got that from its end-of-tab save).
-    // COST: the registry indices are resolved ONCE (two walks on the first draw); then two rows + two bool reads a frame.
     MenuHeading("Display");
     {
-        static const char* const kKeys[] = { "afw_enable", "mirror" };
-        static int idx[2] = { -2, -2 };   // -2 = not looked up yet, -1 = not a registered setting
         int count = 0;
         const Setting* all = AllSettings(count);
-        bool changed = false;
-        for (int k = 0; k < 2; ++k) {
-            if (idx[k] == -2) {
-                idx[k] = -1;
-                for (int i = 0; i < count; ++i) {
-                    if (strcmp(all[i].key, kKeys[k]) == 0) { idx[k] = i; break; }
-                }
-                if (idx[k] < 0) {
-                    LOG("overlay: [MENU] Anti-Aliasing tab: '%s' is NOT a registered setting - its row is not drawn", kKeys[k]);
-                }
-            }
-            if (idx[k] < 0) { continue; }
-            const Setting& st = all[idx[k]];
-            const bool isBool = st.type == SetType::Bool;
-            const bool before = isBool && *static_cast<const bool*>(st.value);
-            DrawOneSetting(st, idx[k]);
-            if (!isBool || *static_cast<const bool*>(st.value) != before) { changed = true; }
+        for (int i = 0; i < count; ++i) {
+            if (!all[i].key || strcmp(all[i].key, "afw_enable") != 0) { continue; }
+            DrawOneSetting(all[i], i);
+            SaveSettingsIfChanged();
+            break;
         }
-        if (changed) { SaveSettingsIfChanged(); }
     }
 
     MenuHeading("Method");
@@ -3957,7 +3975,7 @@ void OverlayPoll()
     // BETA TREE: says once which menu this binary carries, so a log names the tree that ran.
     static bool loggedBeta = false;
     if (!loggedBeta) {
-        LOG("overlay: BETA build - the menu holds %d tab(s): VR Comfort, Anti-Aliasing", kTabCount);
+        LOG("overlay: BETA build - the menu holds %d tabs including Desktop Camera", kTabCount);
         loggedBeta = true;
     }
     if (!OverlayEnabled()) {

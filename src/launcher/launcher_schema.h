@@ -1,6 +1,6 @@
 // The launcher's settings model (spec docs/superpowers/specs/2026-11-15-launcher-design.md section 7): the rows of
 // settings_schema.json (tools/settings_schema.py, read from the shipped layer DLL and the BETA menu's own tab rules), which
-// of them the VR Comfort and HUD tabs show, and edits to dlvr\ovr2xr.txt through the setup's MergeSettings (in place,
+// of them the VR Comfort, Desktop Camera and HUD tabs show, and edits to dlvr\ovr2xr.txt through the setup's MergeSettings (in place,
 // comments and line endings kept). Pure and header-only - tested by src_beta/src/tests/launcher_schema_test.cpp.
 #pragma once
 
@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../common/desktop_camera_groups.h"
 #include "launcher_json.h"
 #include "setup_settings.h"
 
@@ -28,6 +29,16 @@ struct SchemaRow {
     std::string showIfKey;             // shown only while showIfKey's value == showIfValue (comfort_snap_angle)
     int showIfValue = 0;
 };
+
+// Stock 1.2.7 only understands comfort/main for these settings. Keep the
+// installed schema compatible and split its rows only in the fork's UI.
+using camera_ui::CameraSection;
+
+inline CameraSection CameraGroup(const SchemaRow& r)
+{
+    if (r.tab != "comfort" || r.section != "main") { return CameraSection::Other; }
+    return camera_ui::Group(r.key);
+}
 
 // false = refused (malformed JSON or a row without key / type / tab), *why says which.
 inline bool ParseSchema(const std::string& text, std::vector<SchemaRow>* rows, std::string* dllMd5, std::string* why)

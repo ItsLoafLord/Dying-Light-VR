@@ -59,8 +59,8 @@ bool UiHudHide = false;
 // switch, your defaults, ship in next BETA").
 // [DEP: ui_hud_follow] required-for=the HUD panel coming back in front of the player (UiHudFollow): when the view has been turned more than ui_hud_follow_deg from the panel, or the head has moved ui_hud_follow_drift_m along the floor from where it was placed, for ui_hud_follow_delay_ms (or physical crouch has crouched / stood - PhysCrouchEdges, Jay 2026-10-27 option A; the wait still applies), the panel glides to where a fresh latch would put it over ui_hud_follow_ms (uipanel_logic.h HudFollowStep). Needs ui_hud_panel - does nothing without it. 0 = the room-fixed panel exactly as before. Tier A, compiled ON (Jay 2026-10-20 "New key as a switch, your defaults"; HEADSET 2026-10-20 13:36-13:40, layer 20c45e06: "Yes it did, values were okay", logs backups/20261020_hud_follow_run1).  tree=INERT
 bool UiHudFollow = true;
-// [DEP: ui_hud_follow_deg] required-for=how far the view must be turned from the HUD panel before it follows, degrees (UiHudFollowDeg). Needs ui_hud_follow. Tuning (Tier D); 30 = Jay's disk (2026-10-27: "30 & 250, set the glide time to 220 aswell"; was the spec's 45).  tree=INERT
-float UiHudFollowDeg = 30.0f;
+// [DEP: ui_hud_follow_deg] required-for=HUD panel follow threshold in degrees (UiHudFollowDeg). Needs ui_hud_follow. Independent of body heading.  tree=INERT
+float UiHudFollowDeg = 1.0f;
 // [DEP: ui_hud_follow_delay_ms] required-for=how long the view must stay turned away (or the head moved away) before the HUD panel follows, ms (UiHudFollowDelayMs). Needs ui_hud_follow. Tuning (Tier D); 250 = Jay's disk (2026-10-27; was the spec's 500).  tree=INERT
 int UiHudFollowDelayMs = 250;
 // [DEP: ui_hud_follow_ms] required-for=how long the HUD panel's glide back in front takes, ms (UiHudFollowMs). Needs ui_hud_follow. Tuning (Tier D); 220 = Jay's disk (2026-10-27; was the spec's 300).  tree=INERT
@@ -816,14 +816,14 @@ int RenderHud(XrSpace appSpace, bool viewsValid, const XrPosef* eyes, const XrQu
                              static_cast<unsigned long long>(UiHudFollowMs > 0 ? UiHudFollowMs : 0), UiHudFollowDriftM,
                              UiHudDistanceM, UiHudHeightM, UiHudXM };
         const int prevPhase = g_hudFollow.phase;
-        const unsigned long long armedAt = g_hudFollow.armedAt;
+        const auto waited = HudFollowWaited(g_hudFollow, now);
         const float yawBefore = 2.0f * std::atan2(g_hudQuat[1], g_hudQuat[3]) * 57.29578f;
         const float ddx = head[0] - g_hudFollow.latchHead[0], ddz = head[2] - g_hudFollow.latchHead[2];
         const FollowResult fr = HudFollowStep(g_hudFollow, head, hq, now, cfg, g_hudPos, g_hudQuat);
         if (prevPhase != 2 && (fr == kFollowGliding || fr == kFollowSettled)) {   // a glide began this submit
             g_hFollowFrom = yawBefore;
             g_hFollowDrift = std::sqrt(ddx * ddx + ddz * ddz);
-            g_hFollowWaited = now - armedAt;
+            g_hFollowWaited = waited;
             g_hFollowAt = now;
             g_hFollowCrouch = crouchPending;
             if (crouchPending) { ++g_hCrouchFollows; }

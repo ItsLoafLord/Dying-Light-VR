@@ -17,6 +17,28 @@ struct Settings {
 };
 inline Settings tuning{};
 
+// Dying Light can report the single-eye render size as its Win32 client
+// while the captured desktop frame spans the full stereo-sized mirror.
+// Applying bars to that single-eye aspect doubles the apparent width.
+// Only recognize that exact layout. A resized client still wins.
+inline float PresentationAspect(int clientW, int clientH, int mirrorW, int mirrorH, int eyeW, int eyeH)
+{
+    const bool eyeClient = clientW == eyeW && clientH == eyeH &&
+                           mirrorW == 2LL * eyeW && mirrorH == eyeH;
+    if (clientW > 0 && clientH > 0 && !eyeClient) { return static_cast<float>(clientW) / clientH; }
+    return mirrorW > 0 && mirrorH > 0 ? static_cast<float>(mirrorW) / mirrorH : 0.f;
+}
+
+// Scale the shader's NDC exactly once, around the center of the output.
+struct Picture { float aspect, scaleX, scaleY; };
+inline Picture FitPicture(float output, bool wide)
+{
+    constexpr float widescreen = 16.f / 9.f;
+    if (!wide || !(output > 0.f)) { return {output, 1.f, 1.f}; }
+    return {widescreen, output > widescreen ? output / widescreen : 1.f,
+                        output < widescreen ? widescreen / output : 1.f};
+}
+
 struct Quat { float x, y, z, w; };
 
 // Three float4 rows per transform for the D3D11 constant buffer. Dot xyz with
@@ -79,6 +101,36 @@ inline Rotation Slerp(Rotation a, Rotation b, double t)
 struct Frustum {
     double left, right, up, down, x, y;
 
+    // Both eye edges are rarely the same angle from straight ahead. Keep
+    // narrow views centered. For a wider request use only the yaw needed
+    // to fit the missing edge, without stretching the projection or
+    // changing the HMD. The nearest two corners also need vertical room.
+    Rotation FitView(const Settings& cfg, double aspect, double smoothing)
+    {
+        const double margin = smoothing > 0. ? .03 + .06*smoothing : (cfg.horizon ? .05 : 0.);
+        const double guard = .996 * (1. - margin);
+        const double l = std::atan(left * guard), r = std::atan(right * guard);
+        const double vertical = Min(up,down) * guard * aspect;
+        double half = Min(.5*rad*Limit(cfg.fovDeg,50.,120.), .5*(l+r));
+        const auto yaw = [=](double h) { return Limit(0., h-r, l-h); };
+        half = Min(half, std::atan(vertical));
+        const auto fitsHeight = [&](double h) {
+            // cos(near corner angle) / cos(h) is the nearest ray depth.
+            return std::sin(h) <= vertical * std::cos(h + std::abs(yaw(h)));
+        };
+        if (yaw(half) != 0. && !fitsHeight(half)) {
+            double lo = Min(l,r), hi = half;
+            for (int i=0; i<18; ++i) {
+                const double trial = .5*(lo+hi);
+                if (fitsHeight(trial)) { lo = trial; } else { hi = trial; }
+            }
+            half = lo;
+        }
+        x = std::tan(half);
+        y = x / aspect;
+        return Rotation::Axis({0,1,0}, yaw(half));
+    }
+
     // The four corner tests suffice for the whole projective quad when all
     // its depths are positive. Leave a small bilinear sampling guard.
     bool Fits(Rotation q) const
@@ -135,6 +187,7 @@ inline Rotation Level(Rotation view)
 struct Viewer {
     void Reset() { *this = Viewer{}; }
     bool Continuous() const { return continuous_; }
+    float EffectiveHFov() const { return static_cast<float>(2. * std::atan(previous_.x) / detail::rad); }
 
     bool Update(Frame& out, const Settings& cfg, Quat pose, double timeSeconds,
                 float left, float right, float up, float down, float aspect)
@@ -151,10 +204,9 @@ struct Viewer {
         eye = eye.Unit();
 
         const double s = Limit(cfg.smoothPct,0.,100.)*.01;
-        const double margin = s > 0 ? .04 + .06*s : (cfg.horizon ? .05 : 0.);
-        const double available = Min(Min(left,right),Min(up,down)*aspect) * .996 * (1. - margin);
-        const double x = Min(std::tan(.5*rad*Limit(cfg.fovDeg,50.,120.)),available);
-        const Frustum fr{left,right,up,down,x,x/aspect};
+        Frustum fr{left,right,up,down,0.,0.};
+        const Rotation home = fr.FitView(cfg,aspect,s);
+        const Rotation targetView = eye*home;
         const double dt = timeSeconds - lastTime_;
         const double angle = (source_.Inverse()*eye).Angle();
         const bool snap = !valid_ || dt < 0 || dt > .100 || angle > 25.*rad ||
@@ -164,20 +216,20 @@ struct Viewer {
             down != previous_.down || aspect != aspect_;
         continuous_ = !snap;
         if (snap || s == 0.) {
-            lead_ = smooth_ = eye;
+            lead_ = smooth_ = targetView;
         } else {
             // Bound both stages and feed back their actual results. A fast pan
             // must not store up lag that is released after reaching the margin.
             const double tau = .040 + .760*s*s;
             const auto filter = [&](Rotation a, Rotation b, double part) {
                 const Rotation want = Slerp(a,b,1.-std::exp(-dt/(tau*part)));
-                return (eye * fr.Bounded({},eye.Inverse()*want)).Unit();
+                return (eye * fr.Bounded(home,eye.Inverse()*want)).Unit();
             };
-            lead_ = filter(lead_,eye,.2);
+            lead_ = filter(lead_,targetView,.2);
             smooth_ = filter(smooth_,lead_,.8);
         }
 
-        Rotation relative = s > 0. && !snap ? (eye.Inverse()*smooth_).Unit() : Rotation{};
+        Rotation relative = s > 0. && !snap ? (eye.Inverse()*smooth_).Unit() : home;
         if (cfg.horizon) {
             const Rotation target = relative.Inverse()*fr.Bounded(relative,relative*Level(smooth_));
             const Rotation correction = snap ? target : Slerp(level_,target,1.-std::exp(-dt/.085));

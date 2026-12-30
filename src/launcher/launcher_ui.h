@@ -1,13 +1,13 @@
 // The launcher window (spec docs/superpowers/specs/2026-11-15-launcher-design.md sections 5 and 9): one borderless
 // Dear ImGui / D3D11 window, 1280 x 720 layout units scaled by launcher_size.h, its own drag area and close / minimise
-// buttons (no Windows title bar), and the five tabs.
+// buttons (no Windows title bar), and the six tabs.
 #pragma once
 
 #include <string>
 
 namespace dlvr::launcher {
 
-enum class Tab { Play = 0, Comfort, Config, Controls, Support, Count };
+enum class Tab { Play = 0, Comfort, DesktopCamera, Config, Controls, Support, Count };
 
 struct UiArgs {
     std::wstring releaseDir;   // --release <dir>: a local release folder in place of GitHub (plan Global Constraints)

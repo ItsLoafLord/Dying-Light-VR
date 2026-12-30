@@ -2050,8 +2050,8 @@ const Setting kSettings[] = {
            "With 'HUD on a fixed panel' on: when you have turned away from the panel (or walked away from it) for a "
            "moment, it glides back in front of you. Small head turns never move it. Off = the panel stays where it was "
            "placed. Live."),
-    S_FLOAT("ui_hud_follow_deg", UiHudFollowDeg, 15.0f, 120.0f, "HUD follow: turn angle (deg)", "VR Comfort",
-            "How far you must turn away from the HUD panel before it follows. Live."),
+    S_FLOAT("ui_hud_follow_deg", UiHudFollowDeg, 1.0f, 120.0f, "HUD follow: turn angle (deg)", "VR Comfort",
+            "Turn 1 to 120 degrees to start HUD follow. The glide time still applies. Body turning is separate."),
     S_INT("ui_hud_follow_delay_ms", UiHudFollowDelayMs, 0, 3000, "HUD follow: wait (ms)", "VR Comfort",
           "How long you must stay turned away before the HUD panel follows. Live."),
     S_INT("ui_hud_follow_ms", UiHudFollowMs, 50, 2000, "HUD follow: glide time (ms)", "VR Comfort",

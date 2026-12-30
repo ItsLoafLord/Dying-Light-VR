@@ -1,5 +1,5 @@
 // See launcher_ui.h. Plan docs/superpowers/plans/2026-11-15-launcher.md Tasks 1 and 10: the window, its size rule, the drag
-// area, close / minimise, the five tabs drawn from LauncherApp's snapshot, a worker thread for the long actions, Jay's art
+// area, close / minimise, the six tabs drawn from LauncherApp's snapshot, a worker thread for the long actions, Jay's art
 // (art\*.png beside the exe, drawn scaled, code-drawn fallback + a log line when a file is missing) and --shot.
 #include "launcher_ui.h"
 
@@ -54,7 +54,8 @@ constexpr float kTabH = 44.0f;
 constexpr float kBtnW = 46.0f;
 constexpr float kStatusH = 34.0f;
 
-const char* const kTabNames[] = {"PLAY", "VR COMFORT", "CONFIG", "CONTROLS", "SUPPORT"};
+const char* const kTabNames[] = {"PLAY", "VR COMFORT", "DESKTOP CAMERA", "CONFIG", "CONTROLS", "SUPPORT"};
+static_assert(sizeof(kTabNames) / sizeof(kTabNames[0]) == static_cast<size_t>(Tab::Count));
 
 std::wstring ExeDir()
 {
@@ -425,10 +426,11 @@ void SettingRow(App& a, const SchemaRow& r)
 }
 
 // Jay 2026-12-05: no "Settled" section in the launcher (trace 20261205_1149) - every row of a section is drawn.
-void SettingsSection(App& a, const char* tab, const char* section)
+void SettingsSection(App& a, const char* tab, const char* section, CameraSection camera = CameraSection::Other)
 {
     for (int i : RowsIn(a.snap.schema, tab, section)) {
         const SchemaRow& r = a.snap.schema[static_cast<size_t>(i)];
+        if (CameraGroup(r) != camera) { continue; }
         if (!Visible(r, a.snap.ovr2xr, a.snap.schema)) { continue; }
         ImGui::PushID(i);
         SettingRow(a, r);
@@ -539,6 +541,29 @@ void DrawComfort(App& a)
     SettingsSection(a, "comfort", "main");
     if (ImGui::CollapsingHeader("Hands & Arms")) { SettingsSection(a, "comfort", "hands_arms"); }
     if (ImGui::CollapsingHeader("Hand Steadiness")) { SettingsSection(a, "comfort", "hand_steady"); }
+    ImGui::EndDisabled();
+}
+
+void DrawDesktopCamera(App& a)
+{
+    if (!SettingsReady(a)) { return; }
+    if (!FindRow(a.snap.schema, "comfort_desktop_viewer")) {
+        Colored(kDim, "Apply the physical turning build to use the desktop camera in the game window.");
+        return;
+    }
+    Colored(kDim, "These settings affect the game window only. Turn on Desktop mirror and Stabilized desktop viewer to use them.");
+    ImGui::Spacing();
+    ImGui::BeginDisabled(!CanWrite(a.snap.view) || a.busy);
+    Heading(a, "Framing");
+    SettingsSection(a, "comfort", "main", CameraSection::Framing);
+    ImGui::Spacing();
+    ImGui::Separator();
+    Heading(a, "Stabilization");
+    SettingsSection(a, "comfort", "main", CameraSection::Stabilization);
+    ImGui::Spacing();
+    ImGui::Separator();
+    Heading(a, "Motion blur");
+    SettingsSection(a, "comfort", "main", CameraSection::Blur);
     ImGui::EndDisabled();
 }
 
@@ -677,6 +702,7 @@ void DrawFrame(App& a)
     switch (a.tab) {
         case Tab::Play: DrawPlay(a); break;
         case Tab::Comfort: DrawComfort(a); break;
+        case Tab::DesktopCamera: DrawDesktopCamera(a); break;
         case Tab::Config: DrawConfig(a); break;
         case Tab::Controls: DrawControls(a); break;
         case Tab::Support: DrawSupport(a); break;

@@ -6,7 +6,7 @@
 //   --release <dir>                                           a local release folder in place of GitHub
 //   --game-dir <dir>                                          skip discovery
 //   --shot <state> <png> [--scale <s>] [--work <w>x<h>]       render one state to a PNG (states: blank, play, vr_comfort,
-//                                                              config, controls, support)
+//                                                              desktop_camera, config, controls, support)
 #include <windows.h>
 #include <objbase.h>
 

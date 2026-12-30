@@ -8,7 +8,7 @@
 // image and rectangle the headset is given for view 1), cropped to the window's shape, through the overlay's ImGui DX11 backend.
 // The headset's own add-ons (wrist HUD, HUD layer, grapple, calibration quads) are compositor layers and are NOT in it (Jay: later).
 //
-// Setting `mirror` (VR Comfort): on = live, at most kLivePerSec per second. Off = only the overlay's backdrop (every 8th submit while the
+// Setting `mirror` (Desktop Camera): on = live, at most kLivePerSec per second. Off = only the overlay's backdrop (every 8th submit while the
 // mod menu is open, the rule ovr2xr.cpp has always had). Render thread only (ovr_SubmitFrame).
 #include <d3d11.h>
 #include "desktop21.h"
@@ -20,6 +20,10 @@ namespace deskmirror {
 // the right eye instead"; trace docs/traces/20261116_1925_desktop_mirror_right_eye.md). The submit loop still draws in view 0's pass
 // (before any chain is released) but takes this view's chain, rectangle and game eye; DrawPanel takes this view's half of the panel.
 constexpr int kMirrorView = 1;
+
+// Last successfully drawn gameplay FOV in degrees. The settings menu
+// suspends stabilization, so keep the value until gameplay draws again.
+float EffectiveHFov();
 
 // The existing VR replay and submit callbacks run on the D3D11 render
 // thread. Observe their data without changing any bootstrap decisions.

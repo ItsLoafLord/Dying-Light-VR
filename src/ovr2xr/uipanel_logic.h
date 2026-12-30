@@ -241,6 +241,8 @@ struct FollowState
     long               follows, cancels;          // for the log
     float              maxOffDeg;                 // largest |off| seen, for the log
     bool               pending;                   // a physical crouch / stand edge not yet followed
+    float              lastHeadYaw;               // previous valid heading during a narrow-angle glide
+    unsigned long long lastHeadAt;
 };
 
 enum FollowResult { kFollowIdle, kFollowArmed, kFollowGliding, kFollowSettled, kFollowNoHeading };
@@ -252,12 +254,21 @@ inline float WrapDeg(float d)
     return d;
 }
 
+// Capture before HudFollowStep. A zero-delay turn can go straight from idle
+// to gliding on this submit, so its wait is zero even late in the session.
+inline unsigned long long HudFollowWaited(const FollowState& s, unsigned long long nowMs)
+{
+    return s.phase == 1 ? nowMs - s.armedAt : 0;
+}
+
 // At every real latch (the first one, a load, the re-centre button, a runtime recentre, a slider): start clean from here.
 inline void HudFollowReset(FollowState& s, const float head[3])
 {
     s.phase = 0;
     s.armedAt = s.glideAt = 0;
     s.startYaw = 0.0f;
+    s.lastHeadYaw = 0.0f;
+    s.lastHeadAt = 0;
     s.pending = false;
     for (int i = 0; i < 3; ++i) { s.latchHead[i] = head[i]; }
 }
@@ -289,6 +300,8 @@ inline FollowResult HudFollowStep(FollowState& s, const float head[3], const flo
         s.phase = 2;
         s.glideAt = nowMs;
         s.startYaw = panelYaw;
+        s.lastHeadYaw = headYaw;
+        s.lastHeadAt = nowMs;
         s.pending = false;
     }
 
@@ -303,6 +316,19 @@ inline FollowResult HudFollowStep(FollowState& s, const float head[3], const flo
     if (!LatchSide(head, yq, c.distance, c.height, c.side, p, q)) { return kFollowNoHeading; }
     for (int i = 0; i < 3; ++i) { panelPos[i] = p[i]; }
     for (int i = 0; i < 4; ++i) { panelQuat[i] = q[i]; }
+    // Below the original 15-degree minimum, continually restarting the ease
+    // during a pan makes the HUD pause and surge. Once the glide reaches the
+    // head, stay with an ongoing turn until it slows below 8 degrees/second.
+    // Compare head samples, not the gap to the panel lagging behind it.
+    if (c.deg < 15.0f) {
+        const auto dt = nowMs - s.lastHeadAt;
+        // GetTickCount64 can repeat between adjacent XR frames.
+        const bool turning = t >= 1.0f && dt <= 100 &&
+            std::fabs(WrapDeg(headYaw - s.lastHeadYaw)) > 0.008f * static_cast<float>(dt ? dt : 8);
+        s.lastHeadYaw = headYaw;
+        s.lastHeadAt = nowMs;
+        if (turning) { return kFollowGliding; }
+    }
     if (t < 1.0f) { return kFollowGliding; }
     ++s.follows;
     HudFollowReset(s, head);

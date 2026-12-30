@@ -106,6 +106,28 @@ int main()
     };
     draw();
     CHECK(result[32][4].b>=253 && result[32][32].b>=253 && result[32][5].b<=2);
+    // Replay Build 22's 2496x2688 client and double-wide mirror using
+    // the actual camera, fitting math and shader. The 65x65 readback
+    // samples all of output UV space regardless of output pixel count.
+    {
+        const Constants baseline=c;
+        Viewer viewer;
+        const auto render = [&](int w,int h) {
+            const auto fit = FitPicture(PresentationAspect(w,h,4992,2688,2496,2688),true);
+            c.framing[0]=fit.scaleX;
+            c.framing[1]=fit.scaleY;
+            c.framing[2]=fit.aspect;
+            CHECK(viewer.Update(c.frame,Settings{},{0,0,0,1},1.,.8419f,1.381f,.9657f,1.4281f,fit.aspect));
+            draw();
+        };
+        render(2496,2688);
+        for (const auto& row : result) {
+            CHECK(row[0].g==0 && row[1].g==255 && row[32].g==255 && row[63].g==255 && row[64].g==0);
+        }
+        render(2560,1440);
+        for (const auto& row : result) for (auto pixel : row) CHECK(pixel.g==255);
+        c=baseline;
+    }
     c.frame.ray[0][2]=.5f-.5f/N; // leftmost sample lies exactly between both eyes
     draw();
     CHECK(result[32][0].g==255);

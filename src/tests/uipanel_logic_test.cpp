@@ -307,7 +307,7 @@ static void hud_relatch_rules()
     CHECK(HudRelatch(true, false, 0, true, a, b));        // sideways, even with a menu just closed
 }
 
-// HUD PANEL LAZY FOLLOW (docs/superpowers/specs/2026-10-20-hud-panel-lazy-follow-design.md §6). Defaults: 45 deg, 500 ms,
+// HUD PANEL LAZY FOLLOW (docs/superpowers/specs/2026-10-20-hud-panel-lazy-follow-design.md §6). Legacy fixture: 45 deg, 500 ms,
 // 300 ms glide, 0.5 m drift; the panel latched 0.5 m ahead, 0.05 m below, no sideways (Jay's disk).
 static FollowCfg Cfg() { return FollowCfg{ 45.0f, 500, 300, 0.5f, 0.5f, -0.05f, 0.0f }; }
 
@@ -332,6 +332,77 @@ static FollowResult Hold(FollowState& s, const float pos[3], float yawDeg, unsig
     FollowResult r = kFollowIdle;
     for (unsigned long long t = t0; t <= t1; t += 10) { r = HudFollowStep(s, pos, q, t, Cfg(), p, pq); }
     return r;
+}
+
+static void follow_one_degree_keeps_the_wait_and_glide(unsigned long long delay)
+{
+    const float pos[3] = { 0.0f, 1.6f, 0.0f };
+    float p[3], pq[4], q[4];
+    FollowState s{};
+    LatchedAhead(pos, p, pq, s);
+    auto cfg = Cfg();
+    cfg.deg = 1.0f;
+    cfg.delayMs = delay;
+    cfg.glideMs = 220;
+    const auto step = [&](float deg, unsigned long long ms) {
+        HeadQuat(deg / 57.29578f, 0.0f, q);
+        return HudFollowStep(s, pos, q, ms, cfg, p, pq);
+    };
+    constexpr unsigned long long start = 3488312;
+    CHECK(step(0.99f, start - 100) == kFollowIdle);
+    CHECK(step(-0.99f, start - 90) == kFollowIdle);
+    if (delay) {
+        CHECK(step(1.01f, start - 80) == kFollowArmed);
+        CHECK(step(0.75f, start - 70) == kFollowIdle);
+        CHECK(step(-1.01f, start) == kFollowArmed);
+        CHECK(step(-1.01f, start + delay - 1) == kFollowArmed);
+    }
+    const auto began = start + delay;
+    CHECK(HudFollowWaited(s, began) == delay);
+    CHECK(step(-1.01f, began) == kFollowGliding);
+    CHECK(Near(PanelYawDeg(pq), 0.0f, 1e-4f));
+    CHECK(step(-1.01f, began + 110) == kFollowGliding);
+    CHECK(Near(PanelYawDeg(pq), -0.505f, 1e-4f));
+    CHECK(step(-1.01f, began + 220) == kFollowSettled);
+    CHECK(Near(PanelYawDeg(pq), -1.01f, 1e-4f));
+    CHECK(step(-0.02f, began + 230) == kFollowIdle && s.follows == 1);
+}
+
+static void follow_sustained_turn_across_the_yaw_seam()
+{
+    const float pos[3] = { 0.0f, 1.6f, 0.0f };
+    float p[3], pq[4], q[4];
+    FollowState s{};
+    LatchedAhead(pos, p, pq, s);
+    auto cfg = Cfg();
+    cfg.deg = 1.0f;
+    cfg.delayMs = 0;
+    cfg.glideMs = 220;
+    // 90 degrees/sec at 72 Hz with a coarse 16 ms clock, including repeated timestamps.
+    for (int frame = 1; frame <= 216; ++frame) {
+        const auto now = 16ull * ((frame * 1000 / 72) / 16);
+        const float angle = 1.25f * frame;
+        HeadQuat(angle / 57.29578f, 0.0f, q);
+        CHECK(HudFollowStep(s, pos, q, now, cfg, p, pq) == kFollowGliding);
+        if (now >= cfg.glideMs) {
+            CHECK(Near(WrapDeg(PanelYawDeg(pq) - angle), 0.0f, 1e-3f));
+        }
+    }
+    CHECK(HudFollowStep(s, pos, q, 3010, cfg, p, pq) == kFollowSettled);
+    CHECK(Near(PanelYawDeg(pq), -90.0f, 1e-3f));
+    HeadQuat(-90.9f / 57.29578f, 0.0f, q);
+    CHECK(HudFollowStep(s, pos, q, 3030, cfg, p, pq) == kFollowIdle && s.follows == 1);
+    // At the old minimum a moving head must still settle exactly at glide end.
+    LatchedAhead(pos, p, pq, s);
+    cfg.deg = 15.0f;
+    HeadQuat(14.9f / 57.29578f, 0.0f, q);
+    CHECK(HudFollowStep(s, pos, q, 3040, cfg, p, pq) == kFollowIdle);
+    HeadQuat(15.1f / 57.29578f, 0.0f, q);
+    CHECK(HudFollowStep(s, pos, q, 3050, cfg, p, pq) == kFollowGliding);
+    HeadQuat(30.f / 57.29578f, 0.0f, q);
+    CHECK(HudFollowStep(s, pos, q, 3260, cfg, p, pq) == kFollowGliding);
+    HeadQuat(31.f / 57.29578f, 0.0f, q);
+    CHECK(HudFollowStep(s, pos, q, 3270, cfg, p, pq) == kFollowSettled);
 }
 
 static void follow_a_small_turn_never_moves_the_panel()
@@ -585,6 +656,9 @@ int main()
     slot_fit_steps_down_instead_of_clipping();
     wheel_centre_is_the_canvas_centre();
     follow_a_physical_crouch_brings_it_down();
+    follow_one_degree_keeps_the_wait_and_glide(0);
+    follow_one_degree_keeps_the_wait_and_glide(51);
+    follow_sustained_turn_across_the_yaw_seam();
     follow_a_small_turn_never_moves_the_panel();
     follow_a_glance_is_cancelled();
     follow_a_held_turn_brings_it_in_front();

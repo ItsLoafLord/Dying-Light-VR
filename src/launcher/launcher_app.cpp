@@ -649,6 +649,9 @@ Result LauncherApp::SelfUpdate(bool* restarting)
     wchar_t exeBuf[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
     const fs::path own(exeBuf);
+    // An upstream release can update its own launcher only. In the fork's
+    // package that executable sits beside DyingLightVR_Physical.exe.
+    if (own.filename() != L"DyingLightVR_Launcher.exe") { return {true, ""}; }
     const fs::path fresh = fs::path(releaseDir_) / L"DyingLightVR_Launcher.exe";
     std::error_code ec;
     if (!fs::exists(fresh, ec)) { return {true, ""}; }

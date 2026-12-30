@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 
 using namespace dlvr::desktop21;
@@ -45,6 +46,18 @@ void checkCover(const Frame& f)
 }
 bool closeTo(double a, double b) { return std::abs(a-b)<2.e-6; }
 
+// Reconstruct source rays before comparing angles. UV spans do not
+// measure the picture aspect when the camera points away from center.
+double field(const Frame& f, double l, double r, double u, double d, bool horizontal)
+{
+    const auto edge = [&](int sign) {
+        const UV p = project(f,horizontal ? sign : 0,horizontal ? 0 : sign);
+        const detail::Vec v{p.u*(l+r)-l, u-p.v*(u+d), -1.};
+        return v * (1. / v.Length());
+    };
+    return std::acos(edge(1).Dot(edge(-1)));
+}
+
 void framing()
 {
     Settings cfg{};
@@ -65,9 +78,56 @@ void framing()
     cfg.fovDeg=120;
     CHECK(viewer.Update(f,cfg,identity,.14,.51f,1.7f,.35f,1.15f,1.5f));
     checkCover(f);
-    const double spanX=(project(f,1,0).u-project(f,-1,0).u)*2.21;
-    const double spanY=(project(f,0,-1).v-project(f,0,1).v)*1.5;
-    CHECK(closeTo(spanX/spanY,1.5));
+    const double h=field(f,.51,1.7,.35,1.15,true);
+    const double v=field(f,.51,1.7,.35,1.15,false);
+    CHECK(closeTo(std::tan(h*.5)/std::tan(v*.5),1.5));
+}
+
+void desktop23()
+{
+    // Actual Quest 3 log. Using the eye client to letterbox this mirror
+    // produced a 32:9 active image instead of 16:9.
+    constexpr float wide = 16.f/9.f;
+    const auto output = [](int w, int h) { return PresentationAspect(w,h,4992,2688,2496,2688); };
+    const float mirror = output(2496,2688);
+    CHECK(closeTo(mirror,4992./2688.) && closeTo(output(0,0),mirror));
+    CHECK(closeTo(output(2560,1440),wide));
+    CHECK(closeTo(PresentationAspect(2496,2688,2496,2688,2496,2688),2496./2688.));
+    CHECK(closeTo(PresentationAspect(2496,2688,4992,2688,2200,2520),2496./2688.));
+    for (float a : {mirror,output(2560,1440),output(3440,1440),output(1080,1920),output(1024,768)}) {
+        const Picture fit = FitPicture(a,true);
+        CHECK(closeTo(fit.aspect,wide) && closeTo(a*fit.scaleY/fit.scaleX,wide));
+        CHECK(fit.scaleX>=1 && fit.scaleY>=1 && (fit.scaleX==1 || fit.scaleY==1));
+        const Picture fill = FitPicture(a,false);
+        CHECK(fill.aspect==a && fill.scaleX==1 && fill.scaleY==1);
+    }
+    CHECK(FitPicture(mirror,true).scaleY==1 && FitPicture(mirror,true).scaleX < 1.05f);
+    CHECK(FitPicture(output(2560,1440),true).scaleX==1 && FitPicture(output(2560,1440),true).scaleY==1);
+
+    Settings cfg{};
+    Viewer viewer;
+    Frame f;
+    constexpr float l=.8419f,r=1.3810f,u=.9657f,d=1.4281f;
+    CHECK(viewer.EffectiveHFov()==0);
+    for (int i=50;i<=120;++i) {
+        cfg.fovDeg=i;
+        CHECK(viewer.Update(f,cfg,identity,i*.02,l,r,u,d,wide));
+        checkCover(f);
+        const double hf=field(f,l,r,u,d,true), vf=field(f,l,r,u,d,false);
+        CHECK(closeTo(std::tan(hf*.5)/std::tan(vf*.5),wide));
+        CHECK(closeTo(viewer.EffectiveHFov()*deg,hf));
+        if (i<=90) CHECK(closeTo(hf,i*deg));
+        else CHECK(hf>90*deg && hf<91*deg);
+        if (i<=75) CHECK(closeTo(project(f,0,0).u,l/(l+r)));
+        CHECK(!viewer.Continuous() && shutter(f)==0);
+    }
+    cfg.smoothPct=0;
+    CHECK(viewer.Update(f,cfg,identity,2.5,l,r,u,d,wide));
+    CHECK(viewer.EffectiveHFov()>93 && viewer.EffectiveHFov()<95);
+    checkCover(f);
+    CHECK(viewer.Update(f,cfg,identity,2.6,r,l,u,d,wide));
+    checkCover(f);
+    CHECK(viewer.EffectiveHFov()>93 && viewer.EffectiveHFov()<95);
 }
 
 void motion()
@@ -183,9 +243,10 @@ void sweep()
 int main()
 {
     framing();
+    desktop23();
     motion();
     roll();
     invalid();
     sweep();
-    std::puts("Desktop 21 mirror framing, bounded pans, level horizon, shutter, resets and coverage passed.");
+    std::puts("Desktop 23 mirror framing, asymmetric FOV, bounded pans, level horizon, shutter, resets and coverage passed.");
 }

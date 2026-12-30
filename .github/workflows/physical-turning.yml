@@ -1,4 +1,4 @@
-name: Physical turning 1.2.7 Build 22 VR menu fix
+name: Physical turning 1.2.7 Build 23 Desktop Camera
 on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
@@ -50,12 +50,12 @@ jobs:
       - name: Compile Windows installer
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build22.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build22.cs physical\Installer.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build23.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build23.cs physical\Installer.cs
       - name: Test desktop viewer, eye offset, hands, co-op, body alignment and movement regressions
         shell: cmd
         run: |
           call "%DLVR_VCVARS%" || exit /b 1
-          for %%T in (desktop21 viewer_motion viewer_pair forward21 reach20 holster20 coopnet_logic coopik_logic body_alignment torso16 torso17 position18 recovery19 jump17 arm17 elbowreal_logic comfort15 comfort11 stride11 comfort10 swing_recentre swing_logic comfort09 holster_logic headfollow_logic movement_direction comfort_motion rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
+          for %%T in (desktop21 deskmirror_logic uipanel_logic viewer_motion viewer_pair forward21 reach20 holster20 coopnet_logic coopik_logic body_alignment torso16 torso17 position18 recovery19 jump17 arm17 elbowreal_logic comfort15 comfort11 stride11 comfort10 swing_recentre swing_logic comfort09 holster_logic headfollow_logic movement_direction comfort_motion rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
             cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
             %%T.exe || exit /b 1
           )
@@ -98,27 +98,27 @@ jobs:
             "-DDLVR_BETA_BUILD=ON"
           exit $LASTEXITCODE
 
-      - name: Build the VR layer only
+      - name: Build the VR layer and Desktop Camera launcher
         run: |
           $env:CL = "/MP3"
-          cmake --build build --config Release --target LibOVRRT64_1 --parallel 3
+          cmake --build build --config Release --target LibOVRRT64_1 DyingLightVR_Launcher --parallel 3
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
-      - name: Check Build 22 settings, embedded pixel shader and co-op
-        run: python physical/verify22.py
-      - name: Verify all VR Comfort menu sections, defaults, live controls and saved zeros
+      - name: Check Build 23 settings, embedded pixel shader and co-op
+        run: python physical/verify23.py
+      - name: Check Desktop Camera routing, HUD follow, VR Comfort and saved zeros
         shell: cmd
         run: body_lock_schema_test.exe physical-build\launcher_schema.json
       - name: Test the compiled window, installation, upgrades and rollback
         timeout-minutes: 3
         run: python physical/test_installer.py profile
-      - name: Test the official launcher, co-op mode switch and Repair recovery
+      - name: Test both launchers, Desktop Camera, co-op mode switches and Repair recovery
         timeout-minutes: 6
         run: python physical/test_installer.py launcher
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build22-Win64
+          name: DyingLightVR-1.2.7-Build23-Win64
           path: physical-build/
           if-no-files-found: error

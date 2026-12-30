@@ -179,6 +179,7 @@ struct Monitor {
     int lastEye = -1;
     RectI lastRect{};
     float lastAspect = 0;
+    float effectiveHFov = 0;
     DXGI_FORMAT lastFormat = DXGI_FORMAT_UNKNOWN;
     double lastSample = 0;
     long draws = 0;
@@ -247,7 +248,8 @@ struct Monitor {
             lastFormat = sd.Format;
             lastAspect = windowAspect;
         }
-        const float aspect = cfg.wide ? 16.f / 9.f : windowAspect;
+        const auto picture = desktop21::FitPicture(windowAspect, cfg.wide);
+        const float aspect = picture.aspect;
         desktop21::Constants cb{};
         // An unreconstructed alternate-eye image may be repeated. Do not
         // integrate the same orientation twice or invent a new blur sample.
@@ -261,8 +263,8 @@ struct Monitor {
         cb.atlas[1] = static_cast<float>(r.y) / sd.Height;
         cb.atlas[2] = static_cast<float>(r.w) / sd.Width;
         cb.atlas[3] = static_cast<float>(r.h) / sd.Height;
-        cb.framing[0] = windowAspect > aspect ? windowAspect / aspect : 1.f;
-        cb.framing[1] = aspect > windowAspect ? aspect / windowAspect : 1.f;
+        cb.framing[0] = picture.scaleX;
+        cb.framing[1] = picture.scaleY;
         cb.framing[2] = aspect;
         for (const auto& row : cb.frame.blur) {
             if (row[0] || row[1] || row[2]) { cb.framing[3] = 1.f; }
@@ -275,9 +277,11 @@ struct Monitor {
         g_motion.Attach(cb, effect, shown, eye, cfg, viewer.Continuous() && !held);
         context->UpdateSubresource(effect.constants, 0, nullptr, &cb, 0, 0);
         context->Release();
-        if (!active) {
-            LOG("[VIEWER21] eye=%d windowAspect=%.4f pictureAspect=%.4f requestedHFov=%d smoothing=%d blur=%d level=%d",
-                eye, windowAspect, aspect, cfg.fovDeg, cfg.smoothPct, cfg.blurPct, static_cast<int>(cfg.horizon));
+        if (!active || !viewer.Continuous()) {
+            LOG("[VIEWER23] eye=%d outputAspect=%.4f pictureAspect=%.4f fit=%.4fx%.4f requestedHFov=%d "
+                "effectiveHFov=%.2f smoothing=%d blur=%d level=%d",
+                eye, windowAspect, aspect, picture.scaleX, picture.scaleY, cfg.fovDeg, viewer.EffectiveHFov(),
+                cfg.smoothPct, cfg.blurPct, static_cast<int>(cfg.horizon));
             active = true;
         }
         return &effect;
@@ -385,6 +389,8 @@ ID3D11RenderTargetView* RtvFor(ID3D11Device* dev, ID3D11Texture2D* mirror)
 
 }  // namespace
 
+float EffectiveHFov() { return g_monitor.effectiveHFov; }
+
 void MotionBind() { g_motion.Bind(); }
 void MotionScene(const float* vp) { g_motion.Scene(vp); }
 void MotionComposite(void* texture)
@@ -443,7 +449,7 @@ bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown,
     }
     const int64_t now = Now();
     HWND h = Window(now);
-    double aspect = 0.0;   // 0 = the mirror's own shape (CropToAspect falls back to the rect's; corrected below)
+    int clientW = 0, clientH = 0;
     if (!h) {
         ++g_noWindow;
         if (!g_saidNoWindow) {
@@ -461,12 +467,17 @@ bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown,
             }
             return false;
         }
-        aspect = static_cast<double>(r.right - r.left) / static_cast<double>(r.bottom - r.top);
+        clientW = r.right - r.left;
+        clientH = r.bottom - r.top;
     }
     ID3D11RenderTargetView* rtv = RtvFor(device, mirror);
     ID3D11ShaderResourceView* srv = rtv ? SrvFor(device, shown, eyeFmt) : nullptr;
     if (!rtv || !srv) { ++g_noView; return false; }
-    if (!(aspect > 0.0)) { aspect = g_mirH > 0.0f ? static_cast<double>(g_mirW) / static_cast<double>(g_mirH) : 0.0; }
+    const float outputAspect = desktop21::PresentationAspect(clientW, clientH, static_cast<int>(g_mirW),
+                                                           static_cast<int>(g_mirH), rect[2], rect[3]);
+    // The engine menu and its overlay must retain the same uncropped
+    // per-eye area as before. Only reframe the live desktop camera.
+    const double aspect = clientH > 0 ? static_cast<double>(clientW) / clientH : outputAspect;
 
     uipanel::EyeTan t{};
     const bool haveTan = uipanel::GameEyeTan(eye, &t);
@@ -482,14 +493,17 @@ bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown,
                           static_cast<float>((c.x + c.w) / sd.Width), static_cast<float>((c.y + c.h) / sd.Height) };
     MirrorEffect* effect = nullptr;
     if (orientation && haveTan && why == 1 && desktop21::tuning.enabled) {
-        effect = g_monitor.Prepare(device, shown, sd, eyeRect, t, static_cast<float>(aspect), eye,
+        effect = g_monitor.Prepare(device, shown, sd, eyeRect, t, outputAspect, eye,
                                    static_cast<double>(now) / g_freq, *orientation, held);
     } else {
         g_monitor.Reset();
     }
     constexpr float full[4] = {0.f, 0.f, 1.f, 1.f};
     const int rc = OverlayDrawImageToTarget(rtv, g_mirW, g_mirH, srv, effect ? full : uv, false, effect);
-    if (effect && rc == 0) { ++g_monitor.draws; }
+    if (effect && rc == 0) {
+        ++g_monitor.draws;
+        g_monitor.effectiveHFov = g_monitor.viewer.EffectiveHFov();
+    }
     if (rc == 1) {
         ++g_notInit;
         if (!g_saidNotInit) { g_saidNotInit = true; LOG("[DESKMIRROR] the overlay is not initialised - not drawn (counted in the 30 s line)"); }

@@ -183,6 +183,8 @@ def main():
             os.chdir(temp)
             for folder in ('src', 'physical'):
                 shutil.copytree(ROOT / folder, folder)
+            if (ROOT / 'launcher_art').is_dir():
+                shutil.copytree(ROOT / 'launcher_art', 'launcher_art')
             for file in ('LICENSE', 'THIRD_PARTY_NOTICES.txt', 'CMakeLists.txt', 'vcpkg.json'):
                 shutil.copyfile(ROOT / file, file)
             run(csc, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', f'/out:Build{build}.exe',
@@ -193,7 +195,7 @@ def main():
             run(cmake, '-S', '.', '-B', 'build', '-G', generator, '-A', 'x64',
                 f'-DCMAKE_TOOLCHAIN_FILE={toolchain_file}', '-DDLVR_BETA_BUILD=ON')
             os.environ['CL'] = '/MP3'
-            run(cmake, '--build', 'build', '--config', 'Release', '--target', 'LibOVRRT64_1', '--parallel', '3')
+            run(cmake, '--build', 'build', '--config', 'Release', '--target', 'LibOVRRT64_1', 'DyingLightVR_Launcher', '--parallel', '3')
             package(build)
         finally:
             os.chdir(previous)

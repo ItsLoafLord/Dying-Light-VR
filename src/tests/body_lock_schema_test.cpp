@@ -42,7 +42,27 @@ int main(int argc, char** argv)
         ++sectionIndex;
     }
     CHECK(sectionIndex == 11 && seen.size() == 68 && seen.count("mirror") == 1);
-    std::cout << "Checked all 68 menu keys in 11 compiled VR Comfort sections.\n";
+    int framing = 0, stabilization = 0, blur = 0;
+    for (const auto& row : rows) {
+        const auto group = CameraGroup(row);
+        const bool camera = row.key == "mirror" || row.key.rfind("comfort_desktop_", 0) == 0;
+        CHECK((group != CameraSection::Other) == camera);
+        if (camera) CHECK(seen.count(row.key) && Visible(row, "", rows) && !row.locked && !row.restart);
+        if (group == CameraSection::Framing) ++framing;
+        if (group == CameraSection::Stabilization) ++stabilization;
+        if (group == CameraSection::Blur) ++blur;
+    }
+    CHECK(framing == 4 && stabilization == 2 && blur == 3);
+    const auto* hud = FindRow(rows, "ui_hud_follow_deg");
+    CHECK(hud && hud->tab == "hud" && hud->section == "hud_panel" && hud->lo == 1 && hud->hi == 120);
+    CHECK(CurrentValue(*hud, "") == "1");
+    for (const char* value : {"1", "15", "120"}) {
+        auto edits = ApplyEdits("comfort_deadzone_stand_deg=5\r\n", rows, {{hud->key, value}});
+        CHECK(CurrentValue(*hud, edits) == value && edits.find("comfort_deadzone_stand_deg=5") != std::string::npos);
+    }
+    CHECK(CurrentValue(*hud, ApplyEdits("", rows, {{hud->key,"0"}})) == "1");
+    CHECK(CurrentValue(*hud, ApplyEdits("", rows, {{hud->key,"121"}})) == "120");
+    std::cout << "Checked 68 menu keys, 9 Desktop Camera controls and HUD follow from 1 to 120 degrees.\n";
     const auto* lean = FindRow(rows, "comfort_body_lock_lean_cm");
     const auto* room = FindRow(rows, "roomscale_enable");
     CHECK(lean && room && lean->tab == "comfort" && lean->section == "main");
@@ -252,5 +272,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 22 menu, eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 23 menu, eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

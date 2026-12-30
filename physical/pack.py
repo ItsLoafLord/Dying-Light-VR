@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import urllib.request
 
-# Only the stock executable and notices are bundled. First-time users fetch
+# The official launcher is retained for initial setup. First-time users fetch
 # the original game data directly from the pinned upstream release.
 pins = {
     "DyingLightVR_Launcher.exe": "5a1c9e9389a81404d2facc5d3e772071817e6ae9848a2b3abd4c470ba0f74cf6",
@@ -221,12 +221,24 @@ for r in doc['settings']:
         r['help'] = 'Swap the movement stick and face buttons. Turn physically with either hand layout.'
     rows.append(r)
 doc['settings'] = rows
+# Keep an exact identity template for locally linked Builds 21 Vectors and
+# 22. Their schemas differ only by DLL identity. Calculate before HUD edits.
+doc['dll_md5'] = '0' * 32
+legacy_bytes = json.dumps(doc, ensure_ascii=False).encode('utf-8')
+legacy_schema = hashlib.sha256(legacy_bytes).hexdigest()
+Path('build/legacy-schema.json').write_bytes(legacy_bytes)  # regression fixture only
+hud, = [r for r in rows if r['key'] == 'ui_hud_follow_deg']
+hud.update(lo=1, hi=120, default='1', tab='hud', section='hud_panel',
+           help='Turn 1 to 120 degrees to start HUD follow. The glide time still applies. Body turning is separate.')
+mirror['label'] = 'Desktop mirror'
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build22.exe', out)
+shutil.copy2('Build23.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
+fork = launcher / 'DyingLightVR_Physical.exe'
+shutil.copy2('build/Release/DyingLightVR_Launcher.exe', fork)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
     official(name, launcher / name)
 for item in [dll, 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'physical/README.md']:
@@ -236,7 +248,9 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = os.environ.get('DLVR_SOURCE_REVISION') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='22', upstream=pins,
+manifest = dict(build='23', upstream=pins, physical=hashlib.sha256(fork.read_bytes()).hexdigest(),
+                legacySchema=legacy_schema,
+                build22='43c366a57fa3ad956df2ec132e27cd9c07a111c70c351a32f871e424f781d278',
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',

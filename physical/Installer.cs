@@ -50,6 +50,9 @@ internal sealed class Installer
         public string build19 { get; set; }
         public string build20 { get; set; }
         public string build21 { get; set; }
+        public string build22 { get; set; }
+        public string physical { get; set; }
+        public string legacySchema { get; set; }
         public string[] other21 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
@@ -60,9 +63,9 @@ internal sealed class Installer
     {
         meta = new JavaScriptSerializer().Deserialize<Manifest>(
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
-        if (meta == null || meta.build != "22" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+        if (meta == null || meta.build != "23" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 22 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 23 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -91,7 +94,7 @@ internal sealed class Installer
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var client = new WebClient())
         {
-            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build22/1.2.7";
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build23/1.2.7";
             // The stock launcher treats release.txt as the availability signal.
             foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
             {
@@ -119,10 +122,10 @@ internal sealed class Installer
         report("All official 1.2.7 files verified.");
     }
 
-    internal void OpenLauncher()
+    internal void OpenLauncher(bool stock = false)
     {
-        var exe = Path.Combine(ReleaseDir, Launcher);
-        Verify(exe, meta.upstream[Launcher]);
+        var exe = Path.Combine(ReleaseDir, stock ? Launcher : "DyingLightVR_Physical.exe");
+        Verify(exe, stock ? meta.upstream[Launcher] : meta.physical);
         Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = ReleaseDir, UseShellExecute = false });
     }
 
@@ -146,33 +149,29 @@ internal sealed class Installer
             meta.build01, meta.original02, meta.build03, meta.build04, meta.build05,
             meta.build06, meta.build07, meta.build08, meta.build09, meta.build10,
             meta.build11, meta.build12, meta.build13, meta.build14, meta.build15,
-            meta.build16, meta.build17, meta.build18, meta.build19, meta.build20, meta.build21, meta.layer
+            meta.build16, meta.build17, meta.build18, meta.build19, meta.build20, meta.build21, meta.build22, meta.layer
         };
         return 1 + Array.FindIndex(builds, value => Equal(hash, value));
     }
 
-    // Local builds have a unique linker timestamp. Accept a local 21
+    // Local builds have a unique linker timestamp. Accept a local 21/22
     // upgrade only when both installer identities match the on-disk layer
-    // and its full launcher schema is the same as 22 after substituting the
+    // and its full launcher schema matches the old template after normalizing the
     // DLL identity field. The original stock backup must also pass as usual.
-    private bool MatchingLocal21(string dir, string dll, string recorded, string current)
+    private bool MatchingLocalLegacy(string dir, string dll, string recorded, string current)
     {
         if (!Equal(recorded, current)) return false;
         var oldPath = Path.Combine(dir, "launcher_schema.json");
-        var nextPath = Path.Combine(Bundle, "launcher_schema.json");
-        if (!File.Exists(oldPath) || !File.Exists(nextPath) ||
-            new FileInfo(oldPath).Length != new FileInfo(nextPath).Length) return false;
-        Verify(nextPath, meta.schema);
+        if (!File.Exists(oldPath) || new FileInfo(oldPath).Length > 4194304) return false;
         var installed = File.ReadAllText(oldPath, Utf8);
-        var supplied = File.ReadAllText(nextPath, Utf8);
         var key = new Regex(@"""dll_md5""\s*:\s*""([0-9a-fA-F]{32})""");
         var match = key.Matches(installed);
-        var target = key.Matches(supplied);
-        if (match.Count != 1 || target.Count != 1) return false;
+        if (match.Count != 1) return false;
         var identity = match[0].Groups[1];
         if (!Equal(identity.Value, Digest(dll, true))) return false;
-        var same = installed.Remove(identity.Index, identity.Length).Insert(identity.Index, target[0].Groups[1].Value);
-        return String.Equals(same, supplied, StringComparison.Ordinal);
+        var normalized = installed.Remove(identity.Index, identity.Length).Insert(identity.Index, new string('0', 32));
+        using (var hash = SHA256.Create())
+            return Equal(BitConverter.ToString(hash.ComputeHash(Utf8.GetBytes(normalized))).Replace("-", ""), meta.legacySchema);
     }
 
     private void CheckBackup(string backup, int previous)
@@ -254,6 +253,7 @@ internal sealed class Installer
         "comfort_body_depth_pct=100",
         "comfort_body_distance_cm=18",
         "comfort_body_return_ms=120",
+        "ui_hud_follow_deg=1",
         "comfort_eye_forward_mm=15",
         "comfort_desktop_viewer=1",
         "comfort_desktop_smooth_pct=50",
@@ -317,8 +317,9 @@ internal sealed class Installer
         if (!File.Exists(Path.Combine(root, "DyingLightGame.exe")))
             throw new InvalidDataException("Select DyingLightGame.exe in the game folder.");
         if (Process.GetProcessesByName("DyingLightGame").Length != 0 ||
-            Process.GetProcessesByName("DyingLightVR_Launcher").Length != 0)
-            throw new InvalidOperationException("Close Dying Light and the official VR launcher first.");
+            Process.GetProcessesByName("DyingLightVR_Launcher").Length != 0 ||
+            Process.GetProcessesByName("DyingLightVR_Physical").Length != 0)
+            throw new InvalidOperationException("Close Dying Light and both VR launchers first.");
         var dir = Path.Combine(root, "dlvr");
         var backup = Path.Combine(dir, "PhysicalTurning-127-backup");
         var ready = Path.Combine(backup, "ready");
@@ -338,7 +339,7 @@ internal sealed class Installer
         bool repaired = hasBackup && !Equal(recorded, current);
         if (hasBackup)
         {
-            if (previous == 0 && !restore && MatchingLocal21(dir, dll, recorded, current))
+            if (previous == 0 && !restore && MatchingLocalLegacy(dir, dll, recorded, current))
                 previous = 21;
             CheckBackup(backup, previous);
             if (repaired && (previous < 2 || !VerifiedRepair(dir, backup, current)))
@@ -346,12 +347,12 @@ internal sealed class Installer
         }
         else if (!Equal(Digest(dll, true), meta.stock))
             throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
-        bool installed = previous == 22 && !repaired;
+        bool installed = previous == 23 && !repaired;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
             if (!hasBackup || previous < 2)
-                throw new InvalidDataException("A complete installation of Builds 02 to 22 and its original backup are required.");
+                throw new InvalidDataException("A complete installation of Builds 02 to 23 and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -368,7 +369,7 @@ internal sealed class Installer
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
         if (installed && !useDefaults)
-            return "Build 22 is already installed. Adjust your settings in VR Comfort.";
+            return "Build 23 is already installed. Open the launcher to adjust settings.";
 
         var newDll = Path.Combine(Bundle, Files[0]);
         var schema = Path.Combine(Bundle, "launcher_schema.json");
@@ -377,8 +378,13 @@ internal sealed class Installer
         var cfg = Path.Combine(root, Files[2]);
         var binds = Path.Combine(root, Files[3]);
         var settings = Settings(cfg, useDefaults, previous == 9);
+        // Earlier sliders bottomed out at 15. Move that limit once, keeping
+        // other angles and all follow timing. A 23 Repair must retain edits.
+        if (!useDefaults && previous < 23)
+            settings = Regex.Replace(settings, @"^([ \t]*ui_hud_follow_deg[ \t]*=[ \t]*)15(?:\.0+)?(?=[ \t]*\r?$)",
+                "${1}1", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
         if (installed && ReadOptional(cfg) == settings)
-            return "Build 22 VR Comfort defaults already active.";
+            return "Build 23 VR Comfort defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
         string source = (repaired ? "repaired-" : "") + previous.ToString("00");
@@ -387,7 +393,7 @@ internal sealed class Installer
         try
         {
             File.WriteAllText(cfg, settings, Utf8);
-            if (installed) return "Build 22 VR Comfort defaults applied. Your previous settings are in " + snapshot;
+            if (installed) return "Build 23 VR Comfort defaults applied. Your previous settings are in " + snapshot;
             File.WriteAllText(binds, controls, Utf8);
             File.Copy(schema, Path.Combine(root, Files[1]), true);
             File.Copy(newDll, dll, true);
@@ -402,9 +408,9 @@ internal sealed class Installer
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return (repaired ? "Reapplied Build 22 after 1.2.7 Repair. " : "Build 22 installed. ") +
+        return (repaired ? "Reapplied Build 23 after 1.2.7 Repair. " : "Build 23 installed. ") +
             (useDefaults ? "VR Comfort defaults applied." :
             previous == 9 ? "Independent eye position switched off. Other settings kept." :
-            "Saved settings kept.") + " Adjust settings in VR Comfort. Skip Repair and Update.";
+            "Other settings kept. A previous 15 degree HUD threshold now starts at 1 degree.") + " Skip Repair and Update.";
     }
 }
