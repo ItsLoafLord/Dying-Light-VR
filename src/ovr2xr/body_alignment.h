@@ -221,11 +221,11 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
            coopik::LocalFromWorld(parent,out.chest,out.local.m[Chest]);
 }
 
-inline bool Prepare(const Sample& in, const float pivot[3], int column, float target,
-                    int pct, Result& out, float gain = 1, const Posture* posture = nullptr, Contact live = {})
+// Both pose modes share the same hierarchy, scale and camera checks.
+inline bool ReadPose(const Sample& in, const float pivot[3], int column, Result& out)
 {
     out = {};
-    if (pct <= 0 || !(gain > 0 && gain <= 1) || column < 0 || column > 2 || !Valid(in.root) || !Valid(in.top) ||
+    if (column < 0 || column > 2 || !Valid(in.root) || !Valid(in.top) ||
         !Valid(in.world[Chest]) || !NearPivot(in.root,pivot,0.6f) || !NearPivot(in.world[Chest],pivot,0.75f) ||
         !NearPivot(in.top,pivot,0.85f)) { return false; }
     for (const auto& m : in.world) {
@@ -234,6 +234,27 @@ inline bool Prepare(const Sample& in, const float pivot[3], int column, float ta
     const float x = in.world[Chest][column], z = in.world[Chest][8+column];
     if (!(x*x + z*z > 0.0625f)) { return false; }
     out.before = std::atan2(x,z);
+    return true;
+}
+
+inline bool FinishPose(const Sample& in, Result& out)
+{
+    if (!coopik::LocalFromWorld(in.root,out.hips,out.local.m[Hips])) { return false; }
+    for (int i = Neck; i < Count; ++i) {
+        if (!coopik::LocalFromWorld(out.top,in.world[i],out.local.m[i])) { return false; }
+    }
+    for (int i=0; i<Count; ++i) {
+        if (!out.fitted && (i == Spine || i == Chest)) { continue; }
+        const auto& m = out.local.m[i];
+        if (!Valid(m) || m[3]*m[3]+m[7]*m[7]+m[11]*m[11] > 1.0f) { return false; }
+    }
+    return true;
+}
+
+inline bool Prepare(const Sample& in, const float pivot[3], int column, float target,
+                    int pct, Result& out, float gain = 1, const Posture* posture = nullptr, Contact live = {})
+{
+    if (!ReadPose(in,pivot,column,out) || pct <= 0 || !(gain > 0 && gain <= 1)) { return false; }
     out.turn = Correction(target, out.before, pct) * gain;
     if (!(std::fabs(std::remainder(target-out.before,2*rootyaw::kPi)) <= 120*rad)) { return false; }
     std::memcpy(out.chest,in.world[Chest],sizeof out.chest);
@@ -251,16 +272,7 @@ inline bool Prepare(const Sample& in, const float pivot[3], int column, float ta
         }
     }
     if (!out.fitted && std::fabs(out.turn) < .00001f) { out.aligned = true; return false; }
-    if (!coopik::LocalFromWorld(in.root,out.hips,out.local.m[Hips])) { return false; }
-    for (int i = Neck; i < Count; ++i) {
-        if (!coopik::LocalFromWorld(out.top,in.world[i],out.local.m[i])) { return false; }
-    }
-    for (int i=0; i<Count; ++i) {
-        if (!out.fitted && (i == Spine || i == Chest)) { continue; }
-        const auto& m = out.local.m[i];
-        if (!Valid(m) || m[3]*m[3]+m[7]*m[7]+m[11]*m[11] > 1.0f) { return false; }
-    }
-    return true;
+    return FinishPose(in,out);
 }
 
 // Cache only the local edits until the following animation update.
@@ -287,13 +299,14 @@ struct Edits {
     }
 
     template<class Write, class Verify>
-    bool commit(const Locals& before, const Locals& after, Write write, Verify verify, bool fitted = false)
+    bool commit(const Locals& before, const Locals& after, Write write, Verify verify, bool fitted = false,
+                bool keepHips = false)
     {
         if (pending) { return false; }
         original = before;
         applied = after;
         for (int i = 0; i < Count; ++i) {
-            if (!fitted && (i == Spine || i == Chest)) { continue; }
+            if ((!fitted && (i == Spine || i == Chest)) || (keepHips && (i == Hips || i == Spine))) { continue; }
             pending |= 1u << i;
             if (!write(i,applied.m[i])) { break; }
             if (i == Count-1 && verify()) { return true; }

@@ -9,6 +9,13 @@ namespace dlvr::physical {
 struct Settings {
     int alignmentPct = 100;
     int alignmentReturnMs = 120;
+    bool vrTorso = true;
+    int torsoFollowPct = 100;
+    int torsoDeadzoneDeg = 0;
+    int torsoSmoothingMs = 0;
+    int torsoTwistDeg = 35;
+    bool torsoUpright = true;
+    bool torsoGrabLock = true;
     bool directPelvis = true;
     int hipCenterPct = 100;
     int chestClearanceCm = 18;

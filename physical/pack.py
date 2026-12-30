@@ -61,6 +61,20 @@ motion = [
      "Align your visible body with your turning direction on foot. Start at 100%. Set to 0% for Build 11 behavior. Camera and steering settings stay unchanged."),
     ('comfort_body_alignment_return_ms', 'int', 120, 0, 250, 'Body alignment recovery (ms)',
      "Ease the visible body back into alignment after climbing or losing ground contact. Zero restores alignment immediately. Normal turns keep their own catch-up speed."),
+    ('comfort_vr_torso', 'bool', 1, 0, 1, 'Independent VR torso',
+     "Turn your chest and shoulders with your headset on foot. Requires Body Alignment Strength above 0%. Switch off for Build 15 body alignment."),
+    ('comfort_torso_follow_pct', 'int', 100, 0, 100, 'Torso follows headset (%)',
+     "How much of the angle between your body and headset the torso follows. At 100% the chest follows your gaze up to the spine twist limit."),
+    ('comfort_torso_deadzone_deg', 'int', 0, 0, 40, 'Torso deadzone (degrees)',
+     "Allow small glances before the torso starts turning independently. Zero follows every turn. Movement and hip deadzones stay separate."),
+    ('comfort_torso_smoothing_ms', 'int', 0, 0, 250, 'Torso smoothing (ms)',
+     "Smooth the visible torso as you turn your head. Zero responds immediately. Camera and controller tracking stay direct."),
+    ('comfort_torso_twist_deg', 'int', 35, 0, 70, 'Maximum spine twist (degrees)',
+     "Limit how far the chest can turn to either side while your hips catch up. Zero disables independent twisting."),
+    ('comfort_torso_upright', 'bool', 1, 0, 1, 'Upright torso stabilization',
+     "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
+    ('comfort_torso_grab_lock', 'bool', 1, 0, 1, 'Lock torso during fixed grabs',
+     "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
     ('comfort_direct_pelvis', 'bool', 1, 0, 1, 'Direct pelvis follow',
      "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
     ('comfort_hip_center_pct', 'int', 100, 0, 100, 'Hip centering (%)',
@@ -141,7 +155,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build15.exe', out)
+shutil.copy2('Build16.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -153,7 +167,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='15', upstream=pins,
+manifest = dict(build='16', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -170,6 +184,7 @@ manifest = dict(build='15', upstream=pins,
                 build12='f55f8a90fbc98f8c281eb29452c3c5904d0d4c6cc135ad4fe1b64d5939e645d9',
                 build13='2d56bee169a7a3916cb9a4d43fa404ad027b08be5a4580a5876dc4e56906d3fe',
                 build14='3fd4f89ee581a4372f59d9c445382e83da62e39d83c4bde83d4e69fcaf0a093d',
+                build15='e2a851fd34ebc9c75f2977e10bb7eaa7e6b6a62e3470b159a7ad66461e1b3557',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

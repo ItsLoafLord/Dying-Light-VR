@@ -63,6 +63,7 @@ Rig rig;
 ba::Contact contact;
 ba::Posture posture;
 ba::Continuity continuity;
+torso::Filter headingFilter;
 
 // Never undo an intervening animation or carry a pose across character
 // generations. Restore before the engine reads any locals for the next eye.
@@ -74,7 +75,7 @@ void Begin(void* ent)
     contact = {};
     posture = {};
     if (!rig.model) { return; }
-    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; return; }
+    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; headingFilter = {}; return; }
     if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
     if (!rig.edits.restore([](int i,float* m) { return rig.read(i,m); },
                            [](int i,const float* m) { return rig.write(i,m); })) {
@@ -82,22 +83,36 @@ void Begin(void* ent)
     }
 }
 
-const char* Blocked(void* ent, uintptr_t& owner)
+const char* Blocked(void* ent, uintptr_t& owner, bool* stationary = nullptr)
 {
     namespace follow = camyaw::follow;
     if (!aim.model || !aim.owner) { return "reference"; }
     if (rig.edits.pending) { return "restore"; }
-    if (!ComfortBodyFollowsHead || !follow::g_htvValid || follow::g_htvObj != aim.owner ||
-        GetTickCount64() - follow::g_htvMs > 100 || g_emSeq != aim.sequence || PlgStale() ||
+    if (!ComfortBodyFollowsHead || g_emSeq != aim.sequence || PlgStale() ||
         reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != aim.model) { return "ownership"; }
     if (!HtvOwner(reinterpret_cast<__int64>(ent),owner) || owner != aim.owner) { return "owner"; }
-    const bool fixed = follow::g_cf.holding || follow::g_constrained || follow::ReadGrips(owner).any();
+    const auto grips = follow::ReadGrips(owner);
+    const auto& frame = follow::g_torsoFrame;
+    const auto& cfg = physical::tuning;
+    const auto ms = GetTickCount64();
+    const bool fixed = follow::g_cf.holding || follow::g_constrained || grips.any();
+    bool allowTwist = false;
+    if (stationary && cfg.vrTorso && !cfg.torsoGrabLock && frame.interaction &&
+        frame.fresh(owner,follow::g_motionTick,ms) && follow::g_cf.obj == owner && follow::g_cf.holding &&
+        grips.interaction && !grips.climbMask && !grips.native) {
+        float sx = 0, sy = 0;
+        allowTwist = GetControllerStick(kLeftHand,sx,sy) && sx*sx+sy*sy <= .20f*.20f;
+    }
+    if (fixed && !allowTwist) { return "grip"; }
+    if (!allowTwist && (!follow::g_htvValid || follow::g_htvObj != aim.owner ||
+                        ms-follow::g_htvMs > 100)) { return "ownership"; }
+    if (stationary) { *stationary = allowTwist; }
     const bool returning = follow::g_cf.catchingUp;
     const bool climbing = RigClimbStateBlocked() || ClimbOwnsArms() || ClimbActive() || itemrel::g_climbOn;
     const bool special = itemrel::RhDefOn() || itemrel::RhVaultOn() || itemrel::g_rhReaction >= 0 ||
                          itemrel::g_repairOn || BreakoutPlayerGrabbed() || CamHookLocalInVehicle();
     const bool menu = uipin::GameMenuOpen() || CalibScreenActive() || OverlayVisible();
-    if (!ba::Allowed(ComfortOnFoot(),fixed,returning,climbing,special,menu)) {
+    if (!ba::Allowed(allowTwist || ComfortOnFoot(),fixed && !allowTwist,returning,climbing,special,menu)) {
         return fixed ? "grip" : returning ? "release" : climbing ? "climb" :
                special ? "action" : menu ? "menu" : "native";
     }
@@ -123,18 +138,29 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     // Commit the next weight only if the pose is verified or already aligned.
     auto next = continuity;
     continuity = {};
-    const int pct = physical::tuning.alignmentPct;
+    auto filter = headingFilter;
+    headingFilter = {};
+    const auto& cfg = physical::tuning;
+    const int pct = cfg.alignmentPct;
     if (pct <= 0) { return "off"; }
     uintptr_t owner = 0;
-    if (const auto reason = Blocked(ent,owner)) { return reason; }
+    bool stationary = false;
+    if (const auto reason = Blocked(ent,owner,&stationary)) { return reason; }
+    const auto& frame = follow::g_torsoFrame;
+    const bool independent = cfg.vrTorso && aim.column == 1;
+    if (independent && (!frame.fresh(owner,follow::g_motionTick,GetTickCount64()) ||
+                        !HeadPoseValidNow() || frame.interaction != stationary)) { return "tracking"; }
+    if (stationary && !independent) { return "grip"; }
     uintptr_t walk = 0, body = 0;
     float pivot[3]{};
     bool uncertain = false;
     const auto issue = RoomscaleGroundSample(owner,walk,body,pivot,uncertain);
-    if (issue.reason) { return "ground"; }
+    if (issue.reason || (stationary && uncertain)) { return "ground"; }
     if (!rig.bind(aim.model,aim.sequence)) { return "hierarchy"; }
     const ba::Contact now{owner,reinterpret_cast<uintptr_t>(ent),walk,body,follow::g_motionTick};
-    trace.gain = next.advance(now,GetTickCount64(),follow::g_motionDt,
+    const auto stamp = GetTickCount64();
+    if (stamp-next.stamp > 80) { filter = {}; }
+    trace.gain = next.advance(now,stamp,follow::g_motionDt,
                               physical::tuning.alignmentReturnMs,uncertain,contact);
     if (trace.gain <= 0) { return "ground"; }
     trace.contactMatched = uncertain;
@@ -155,17 +181,23 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     trace.column = aim.column;
     trace.target = aim.target / ba::rad;
     ba::Result result;
-    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);
-    trace.before = result.before / ba::rad;
-    if (!change) {
-        if (!result.aligned) { return "bound"; }
-        continuity = next;
-        return "aligned";
+    torso::Pose pose;
+    bool change = false;
+    if (independent) {
+        const auto goal = filter.step(frame,cfg,aim.target,now,follow::g_motionDt);
+        trace.headTarget = goal.head/ba::rad;
+        trace.bodyTarget = goal.body/ba::rad;
+        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose);
+        trace.target = pose.target/ba::rad;
+    } else {
+        change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);
     }
+    trace.before = result.before / ba::rad;
+    if (!change && !result.aligned) { return "bound"; }
 
     // Let the engine propagate the changes through its own hierarchy.
     // Reject the entire edit if a view target moves or a later pose wins.
-    const bool ok = rig.edits.commit(before,result.local,
+    const bool ok = !change || rig.edits.commit(before,result.local,
         [](int i,const float* m) { return rig.write(i,m); },
         [&]() {
             for (int i = ba::Neck; i < ba::Count; ++i) {
@@ -173,9 +205,19 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
             }
             return rig.matches(rig.id[ba::Hips],result.hips) &&
                    rig.matches(E6(6),result.chest) && rig.matches(E6(7),result.top);
-        },result.fitted);
+        },result.fitted,stationary);
     if (!ok) { return "rollback"; }
     continuity = next;
+    if (independent) {
+        headingFilter = filter;
+        trace.independent = true;
+        trace.spineTwist = pose.twist/ba::rad;
+        trace.hipAssist = pose.assist/ba::rad;
+        trace.uprightDeg = pose.tilt/ba::rad;
+        trace.armDelta = pose.armDelta/ba::rad;
+        anchor.armYawDelta = pose.armDelta;
+    }
+    if (!change && std::fabs(anchor.armYawDelta)<.00001f) { return "aligned"; }
     anchor.model = aim.model;
     anchor.sequence = aim.sequence;
     std::memcpy(anchor.spine,sample.top,sizeof anchor.spine);
@@ -184,7 +226,7 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     trace.centerZ = result.centerZ;
     trace.bend = result.bend / ba::rad;
     trace.clearance = result.clearance;
-    return "applied";
+    return change ? "applied" : "aligned";
 }
 
 bool Align(void* ent, TrackingAnchor& anchor)

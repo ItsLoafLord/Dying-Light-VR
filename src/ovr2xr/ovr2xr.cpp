@@ -1690,6 +1690,20 @@ const Setting kSettings[] = {
           "Body Alignment Strength", "VR Comfort", "Align your visible body with your turning direction on foot. Start at 100%. Set to 0% for Build 11 behavior. Camera and steering settings stay unchanged."),
     S_INT("comfort_body_alignment_return_ms", dlvr::physical::tuning.alignmentReturnMs, 0, 250,
           "Body alignment recovery (ms)", "VR Comfort", "Ease the visible body back into alignment after climbing or losing ground contact. Zero restores alignment immediately. Normal turns keep their own catch-up speed."),
+    S_BOOL("comfort_vr_torso", dlvr::physical::tuning.vrTorso,
+          "Independent VR torso", "VR Comfort", "Turn your chest and shoulders with your headset on foot. Requires Body Alignment Strength above 0%. Switch off for Build 15 body alignment."),
+    S_INT("comfort_torso_follow_pct", dlvr::physical::tuning.torsoFollowPct, 0, 100,
+          "Torso follows headset (%)", "VR Comfort", "How much of the angle between your body and headset the torso follows. At 100% the chest follows your gaze up to the spine twist limit."),
+    S_INT("comfort_torso_deadzone_deg", dlvr::physical::tuning.torsoDeadzoneDeg, 0, 40,
+          "Torso deadzone (degrees)", "VR Comfort", "Allow small glances before the torso starts turning independently. Zero follows every turn. Movement and hip deadzones stay separate."),
+    S_INT("comfort_torso_smoothing_ms", dlvr::physical::tuning.torsoSmoothingMs, 0, 250,
+          "Torso smoothing (ms)", "VR Comfort", "Smooth the visible torso as you turn your head. Zero responds immediately. Camera and controller tracking stay direct."),
+    S_INT("comfort_torso_twist_deg", dlvr::physical::tuning.torsoTwistDeg, 0, 70,
+          "Maximum spine twist (degrees)", "VR Comfort", "Limit how far the chest can turn to either side while your hips catch up. Zero disables independent twisting."),
+    S_BOOL("comfort_torso_upright", dlvr::physical::tuning.torsoUpright,
+          "Upright torso stabilization", "VR Comfort", "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
+    S_BOOL("comfort_torso_grab_lock", dlvr::physical::tuning.torsoGrabLock,
+          "Lock torso during fixed grabs", "VR Comfort", "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
     S_BOOL("comfort_direct_pelvis", dlvr::physical::tuning.directPelvis,
            "Direct pelvis follow", "VR Comfort", "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
     S_INT("comfort_hip_center_pct", dlvr::physical::tuning.hipCenterPct, 0, 100,
@@ -8901,7 +8915,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME15] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME16] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

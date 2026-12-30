@@ -56,6 +56,7 @@
 #include "comfort_motion.h"
 #include "ground_anchor.h"
 #include "body_alignment.h"
+#include "torso_pose.h"
 #include "pelvisturn.h"
 #include "overlay.h"
 #include "calibscreen.h"
@@ -5760,6 +5761,7 @@ struct TrackingAnchor {
     uintptr_t model = 0;
     LONG sequence = 0;
     float spine[12]{};
+    float armYawDelta = 0; // corrected shoulder frame only, radians
 };
 bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original = nullptr);
 
@@ -11334,7 +11336,11 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
                 reinterpret_cast<void*>(bfObj));
         }
     }
-    const float bodyFacingYaw = bodyYaw + headfollow::AppliedDeltaRad(s_bfCheck, bfFolded);
+    // Only the shoulder pivots and elbow poles follow the visual torso.
+    // The controller map (bodyYaw), weapon targets and holster turn stay independent.
+    const bool armFrame = original && original->model == model && original->sequence == side.mapSeq;
+    const float bodyFacingYaw = bodyYaw + headfollow::AppliedDeltaRad(s_bfCheck, bfFolded)
+                              + (armFrame ? original->armYawDelta : 0.f);
     const float cbf = cosf(bodyFacingYaw), sbf = sinf(bodyFacingYaw);
     const float ox = ctl.position.x - headRep.x;   // headRep: SPEC-HEAD-NECK-PIVOT (raw position when off)
     const float oy = ctl.position.y - headRep.y;
@@ -11633,7 +11639,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
         }
         if (s_haveEyeLocal) {
             float spine[12] = {};
-            const bool saved = original && original->model == model && original->sequence == side.mapSeq;
+            const bool saved = armFrame;
             if (saved) { std::memcpy(spine, original->spine, sizeof spine); }
             if (saved || ReadAccessorMtx(g_getWorld, model, E6(7), spine)) {   // [ELEMMAP] hspine1
                 // [ROOTSTAB] C-3a rides THIS read - hspine1's world is already being fetched
@@ -19684,7 +19690,8 @@ struct Aim {
 struct Trace {
     const char* reason = "inactive";
     float before = 0, applied = 0, target = 0, gain = 0;
-    bool contactMatched = false;
+    bool contactMatched = false, independent = false;
+    float headTarget = 0, bodyTarget = 0, spineTwist = 0, hipAssist = 0, uprightDeg = 0, armDelta = 0;
     unsigned pelvisCalls = 0, pelvisAllowed = 0, pelvisDirect = 0;
     float centerX = 0, centerZ = 0, bend = 0, clearance = 0;
     int column = -1;
@@ -21363,7 +21370,14 @@ void Hold(void* ent)
     // game has posed the spine we only remove its remaining discrepancy.
     if (physical::tuning.alignmentPct > 0 && owner && ElemMapIsFor(model)) {
         float desired = 0;
-        if (alignment::Target(objH,hsOffNow,g_hsCol,g_latched,g_hsOff,desired)) {
+        // The supported rigs share the same lateral axis. A moving or
+        // armed clip can be several degrees away from neutral before the
+        // standing latch, or pick a different most-horizontal column.
+        if (physical::tuning.vrTorso && O3[4] > .25f && O3[1]*O3[1]+O3[9]*O3[9] > .0625f &&
+            std::fabs(ry::WrapPi(std::atan2(O3[1],O3[9])-ry::kPi*.5f)) < ry::kPi*.5f) {
+            visiblebody::aim = {model,owner,g_emSeq,1,ry::WrapPi(objH+ry::kPi*.5f)};
+        } else if (!physical::tuning.vrTorso &&
+                   alignment::Target(objH,hsOffNow,g_hsCol,g_latched,g_hsOff,desired)) {
             visiblebody::aim = {model,owner,g_emSeq,g_hsCol,desired};
         }
     }
@@ -22719,6 +22733,7 @@ float     g_motionDt = 0;
 // Local look update, in game degrees. The pose polled in MotionTraceTick
 // may be newer. Keep both inputs from the update that drove this turn.
 float     g_motionViewYaw = 0, g_motionSteerYaw = 0;
+torso::Frame g_torsoFrame; // local game thread only, before the native pose
 bool      g_moving = false, g_constrained = false;
 physical::Travel g_travel = physical::Travel::Idle;
 
@@ -23049,6 +23064,13 @@ void Before(uintptr_t a1, float h, float dt, const headfollow::FixedGrips& grips
         bodyTurn = ActualBodyTurn(a1, g_s.folded);   // the root may still sit off the look while the engine chases it back
     }
     PublishFolded(bodyTurn, g_s.obj);
+    // Capture the actual published turn including the neck gap. A fixed
+    // interaction can only opt into a visual twist, with no game yaw write.
+    const bool interaction = held && grips.interaction && !grips.native && !grips.climbMask;
+    if (physical::tuning.vrTorso && on && owned && foldOk && !lookOnBody &&
+        (interaction || (!held && g_htvValid)) && HeadPoseValidNow()) {
+        g_torsoFrame.publish(a1,g_motionTick,GetTickCount64(),h,bodyTurn,interaction);
+    } else { g_torsoFrame = {}; }
     // The fixed-grip path publishes the actual held turn too. Neither
     // hand extension nor a weapon swing is a world attachment.
     const bool publish = on && foldOk && (held || (canFollow && !lookOnBody && g_htvValid));
@@ -23336,6 +23358,11 @@ float ComfortYaw(uintptr_t obj, float h, float nativeView, float dt, bool reset)
                           ReadBranchState(obj, eye, flag, vehicle) && !eye && !flag && !vehicle;
     const bool forced = eligible && (follow::g_constrained || rope || group == 7 || group == 16 || group == 30 ||
                                     BreakoutGrabNow(reinterpret_cast<void*>(obj)));
+    // A held lid, switch or fuse clears the walk stamp and neck gap by
+    // design. Validate its local view separately, never make it walkable.
+    if (follow::g_torsoFrame.interaction &&
+        (!eligible || !regular || !RoomscaleOnFoot(group) || !ComfortMoveActive(obj) ||
+         BreakoutGrabNow(reinterpret_cast<void*>(obj)))) { follow::g_torsoFrame = {}; }
     // The first failing gate is also the camera lock's diagnostic reason.
     g_walkIssue = {};
     if (reset) { g_walkIssue = {"camera-reset"}; }
@@ -34705,7 +34732,7 @@ static void CorrectionLogTick()
     const auto now = GetTickCount64();
     if (!w.next) { w.next = now + 5000; }
     if (now >= w.next) {
-        LOG("[CORRECTION15_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
+        LOG("[CORRECTION16_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
             w.ticks,w.reused,w.early,w.hips,w.chest,w.direct,w.events);
         w.ticks = w.reused = w.early = w.hips = w.chest = w.direct = w.events = 0;
         w.next = now + 5000;
@@ -34721,7 +34748,7 @@ static void CorrectionLogTick()
         w.body == body.reason && w.flags == flags) { return; }
     w.mode = tr.mode; w.source = tr.source; w.phase = tr.phase; w.body = body.reason; w.flags = flags;
     ++w.events;
-    LOG("[CORRECTION15] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
+    LOG("[CORRECTION16] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
         "body=%s yaw=%d direct=%d hips=%d chest=%d clearanceMm=%.2f",
         camyaw::follow::g_motionTick,tr.mode,tr.source,tr.phase,tr.weight,tr.currentHead,tr.fit,
         body.reason,yaw,direct,hip,chest,1000.f*body.clearance);
@@ -34742,9 +34769,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION15] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION16] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
-            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME15 in ms");
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME16 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34797,7 +34824,7 @@ void MotionTraceTick()
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION15] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION16] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
@@ -34808,7 +34835,8 @@ void MotionTraceTick()
         "alignGain=%.3f alignContact=%d lowerMask=%u pelvis=%.4f,%.4f,%.4f "
         "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f "
         "pelvisCalls=%u pelvisAllowed=%u pelvisDirect=%u centerX=%.4f centerZ=%.4f bend=%.2f pelvisYawValid=%d pelvisYaw=%.2f "
-        "source=%s phase=%s currentHead=%d fit=%d fitGain=%.3f clearanceMm=%.2f",
+        "source=%s phase=%s currentHead=%d fit=%d fitGain=%.3f clearanceMm=%.2f "
+        "torso=%d headTarget=%.2f bodyTarget=%.2f spineTwist=%.2f hipAssist=%.2f uprightDeg=%.2f armDelta=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34825,7 +34853,9 @@ void MotionTraceTick()
         xrSign * camyaw::follow::g_motionViewYaw, xrSign * camyaw::follow::g_motionSteerYaw,
         alignTrace.pelvisCalls,alignTrace.pelvisAllowed,alignTrace.pelvisDirect,
         alignTrace.centerX,alignTrace.centerZ,alignTrace.bend,pelvisYawValid ? 1 : 0,pelvisYaw,
-        tr.source,tr.phase,tr.currentHead,tr.fit,tr.fitGain,1000.f*alignTrace.clearance);
+        tr.source,tr.phase,tr.currentHead,tr.fit,tr.fitGain,1000.f*alignTrace.clearance,
+        alignTrace.independent ? 1 : 0,alignTrace.headTarget,alignTrace.bodyTarget,alignTrace.spineTwist,
+        alignTrace.hipAssist,alignTrace.uprightDeg,alignTrace.armDelta);
 }
 } // namespace playertail
 

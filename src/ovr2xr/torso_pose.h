@@ -1,0 +1,165 @@
+// Local, visual-only torso control. Input angles are the ones used in the
+// look update. Neither the rendered view nor the previous edited bones feed back.
+#pragma once
+#include "body_alignment.h"
+#include "comfort_motion.h"
+
+namespace dlvr::torso {
+namespace ba = ::dlvr::alignment;
+using ba::rad;
+
+inline float wrap(float angle) { return std::remainder(angle, 2 * rootyaw::kPi); }
+
+// The pre-animation model on this tick still carries the last body turn.
+// Both values are engine degrees (the headset flip is already included).
+struct Frame {
+    uintptr_t owner = 0;
+    unsigned tick = 0;
+    uint64_t stamp = 0;
+    float headDeg = 0, bodyDeg = 0, previousDeg = 0;
+    bool interaction = false;
+
+    void publish(uintptr_t id, unsigned seq, uint64_t ms, float head, float folded, bool hold)
+    {
+        if (!id || !std::isfinite(head) || !std::isfinite(folded)) { *this = {}; return; }
+        const bool continuous = owner == id && seq-tick == 1 && ms-stamp <= 80 &&
+            std::fabs(headfollow::Wrap180(folded-bodyDeg)) <= headfollow::kTorsoJumpDeg;
+        const float previous = continuous ? bodyDeg : folded;
+        *this = {id,seq,ms,head,folded,previous,hold};
+    }
+
+    bool fresh(uintptr_t id, unsigned seq, uint64_t ms) const
+    {
+        return id && owner == id && tick == seq && ms-stamp <= 100;
+    }
+};
+
+struct Aim {
+    float body = 0, head = 0, target = 0;
+    bool fixed = false;
+};
+
+struct Filter {
+    ba::Contact last{};
+    float angle = 0;
+    bool held = false;
+
+    Aim step(const Frame& f, const physical::Settings& cfg, float base,
+             const ba::Contact& now, float dt)
+    {
+        // Move from last tick's object frame into this tick's world frame.
+        // Only the part of the head turn missing from the body goes on top.
+        const float body = wrap(base + headfollow::BodyFacingDeltaRad(
+            headfollow::Wrap180(f.bodyDeg - f.previousDeg)));
+        const float gap = headfollow::BodyFacingDeltaRad(headfollow::Wrap180(f.headDeg - f.bodyDeg));
+        const float head = wrap(body+gap);
+        const float zone = physical::Limit(float(cfg.torsoDeadzoneDeg),0,40)*rad;
+        const float outside = std::fmax(0.f,std::fabs(gap)-zone);
+        const float desired = std::copysign(outside,gap)*physical::Percent(cfg.torsoFollowPct);
+        const float target = wrap(body + desired);
+        const float tau = .001f * physical::Limit(float(cfg.torsoSmoothingMs),0,250);
+        const float delta = wrap(target-angle);
+        const bool follow = last.sameRig(now) && now.tick-last.tick == 1 && held == f.interaction &&
+                            std::fabs(delta) <= headfollow::kTorsoJumpDeg*rad;
+        angle = follow && tau>0 && dt>0 && dt<=.1f && cfg.torsoFollowPct>0
+            ? wrap(angle+delta*(1.f-std::exp(-dt/tau))) : target;
+        last = now;
+        held = f.interaction;
+        return {body,head,angle,held};
+    }
+};
+
+struct Pose {
+    float target = 0, twist = 0, assist = 0, tilt = 0, armDelta = 0;
+};
+
+// spine3's local X goes to hspine1, Y faces left and -Z faces forward.
+// Rotate the original columns together to retain scale. A final yaw below
+// removes the small heading change that leveling a tilted pose can introduce.
+inline bool Level(float m[12], float weight, float& tilt)
+{
+    float up[] = {m[0],m[4],m[8]};
+    if (!coopik::Norm3(up) || up[1] < .25f) { return false; }
+    float axis[] = {-up[2],0,up[0]};
+    const float sine = coopik::Len3(axis);
+    if (sine < .00001f) { return true; }
+    tilt = weight*std::atan2(sine,up[1]);
+    const float k = std::sin(.5f*tilt)/sine;
+    const float q[] = {axis[0]*k,0,axis[2]*k,std::cos(.5f*tilt)};
+    // Only the basis rotates. Keep the chest pivot at its animated position.
+    for (int i=0; i<3; ++i) {
+        const float v[] = {m[i],m[i+4],m[i+8]};
+        float u[3];
+        coopik::QRotate(q,v,u);
+        for (int j=0; j<3; ++j) { m[i+4*j]=u[j]; }
+    }
+    return true;
+}
+
+inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
+                    const physical::Settings& cfg, float gain, const ba::Posture& posture,
+                    ba::Contact live, ba::Result& out, Pose& pose)
+{
+    pose = {};
+    if (!ba::ReadPose(in,pivot,1,out) || !ba::Valid(in.chestParent) ||
+        !ba::NearPivot(in.chestParent,pivot,.8f) || !std::isfinite(aim.body) ||
+        !std::isfinite(aim.target) || !(gain > 0 && gain <= 1) || cfg.alignmentPct <= 0 ||
+        (aim.fixed && cfg.torsoGrabLock)) { return false; }
+    const auto& hip = in.world[ba::Hips];
+    if (!(hip[1]*hip[1]+hip[9]*hip[9] > .0625f)) { return false; }
+    const float hipYaw = std::atan2(hip[1],hip[9]);
+    const float limit = physical::Limit(float(cfg.torsoTwistDeg),0,70)*rad;
+    const float gap = wrap(aim.target-hipYaw);
+    // The motor and fixed-grip facing are never written. Limit the free
+    // visual hip turn to 90 degrees even with a zero twist preference.
+    const float reach = limit + (aim.fixed ? 0.f : 90*rad);
+    pose.target = wrap(hipYaw + physical::Limit(gap,-reach,reach));
+    if (std::fabs(wrap(pose.target-out.before)) > 120*rad ||
+        (!aim.fixed && std::fabs(gap) > 120*rad)) { return false; }
+    const float weight = gain*physical::Percent(cfg.alignmentPct);
+    const float turn = ba::Correction(pose.target,out.before,cfg.alignmentPct)*gain;
+    const float finalYaw = wrap(out.before+turn);
+    // Limit the solved pose first, then fade back from the unmodified
+    // animation during recovery. Carry only the excess through the hips.
+    const float full = wrap(out.before+ba::Correction(pose.target,out.before,100)-hipYaw);
+    const float assist = full - physical::Limit(full,-limit,limit);
+    if (std::fabs(assist) > (aim.fixed ? .0001f : 90*rad+.0001f)) { return false; }
+    pose.assist = aim.fixed ? 0.f : weight*assist;
+    pose.twist = wrap(finalYaw - hipYaw - pose.assist);
+    pose.armDelta = wrap(finalYaw-aim.body);
+    if (std::fabs(pose.armDelta)>120*rad) { return false; }
+
+    float upper[12], parent[12];
+    if (!coopik::LocalFromWorld(in.world[ba::Chest],in.top,upper)) { return false; }
+    std::memcpy(out.hips,hip,sizeof out.hips);
+    std::memcpy(parent,in.chestParent,sizeof parent);
+    std::memcpy(out.chest,in.world[ba::Chest],sizeof out.chest);
+    for (float* m : {out.hips,parent,out.chest}) { ba::Turn(m,pivot,pose.assist); }
+    if (cfg.torsoUpright && !Level(out.chest,weight,pose.tilt)) { return false; }
+    float heading = 0;
+    if (!rootyaw::HeadingOfCol(out.chest,1,&heading)) { return false; }
+    rootyaw::PreRotY(wrap(finalYaw-heading),out.chest);
+    coopik::WorldFromLocal(out.chest,upper,out.top);
+    if (!coopik::LocalFromWorld(in.world[ba::Hips],in.world[ba::Spine],out.local.m[ba::Spine]) ||
+        !coopik::LocalFromWorld(parent,out.chest,out.local.m[ba::Chest])) { return false; }
+
+    // Reuse the existing positional fit once. Its lower links follow the
+    // hip turn. The chest retains its independent heading during the bend.
+    bool bent = false;
+    if (!aim.fixed && posture.usable(live)) {
+        auto p = posture;
+        p.bodyYaw += pose.armDelta;
+        auto candidate = out;
+        candidate.turn = pose.assist;
+        const float fit = std::fmin(gain,p.contact.weight)*physical::Percent(cfg.alignmentPct);
+        if (ba::Fit(in,pivot,p,fit,candidate)) { out=candidate; bent=true; }
+    }
+    out.turn = turn;
+    if (!bent && std::fabs(turn)<.00001f && std::fabs(pose.assist)<.00001f && pose.tilt<.00001f) {
+        out.aligned = true;
+        return false;
+    }
+    out.fitted = true; // includes a new spine3 local even on pure heading changes
+    return ba::FinishPose(in,out);
+}
+} // namespace dlvr::torso

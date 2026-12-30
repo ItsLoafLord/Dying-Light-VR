@@ -42,6 +42,13 @@ int main(int argc, char** argv)
     const Control controls[] = {
         {"comfort_body_alignment_pct","100",100},
         {"comfort_body_alignment_return_ms","120",250},
+        {"comfort_vr_torso","1",1},
+        {"comfort_torso_follow_pct","100",100},
+        {"comfort_torso_deadzone_deg","0",40},
+        {"comfort_torso_smoothing_ms","0",250},
+        {"comfort_torso_twist_deg","35",70},
+        {"comfort_torso_upright","1",1},
+        {"comfort_torso_grab_lock","1",1},
         {"comfort_direct_pelvis","1",1},
         {"comfort_hip_center_pct","100",100},
         {"comfort_chest_clearance_cm","18",25},
@@ -135,5 +142,20 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows, "comfort_motion_trace"), cfg) == "0");
     CHECK(CurrentValue(*FindRow(rows, "comfort_early_posture"), cfg) == "1");
     CHECK(CurrentValue(*FindRow(rows, "comfort_reuse_neutral"), cfg) == "0");
-    std::cout << "Build 15 defaults, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    // Enabling the new mode must preserve saved zeros, steering and camera settings.
+    cfg = ApplyEdits(cfg, rows, {{"comfort_vr_torso","1"}, {alignment->key,"100"},
+                                 {"comfort_torso_follow_pct","84"}, {"comfort_torso_twist_deg","27"}});
+    for (const char* active : {"0", "1"}) {
+        cfg = ApplyEdits(cfg, rows, {{"comfort_vr_torso",active}});
+        CHECK(CurrentValue(*FindRow(rows,"comfort_vr_torso"),cfg) == active);
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_follow_pct"),cfg) == "84");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_twist_deg"),cfg) == "27");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_deadzone_deg"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_smoothing_ms"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_upright"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_torso_grab_lock"),cfg) == "0");
+        CHECK(CurrentValue(*direction,cfg) == "0" && CurrentValue(*stand,cfg) == "12");
+        CHECK(CurrentValue(*anim,cfg) == "1" && CurrentValue(*lean,cfg) == "0");
+    }
+    std::cout << "Build 16 defaults, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }
