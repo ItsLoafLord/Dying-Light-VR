@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <utility>
 
 namespace dlvr::viewer_motion {
 
@@ -48,20 +49,39 @@ struct Capture {
         return true;
     }
 
-    bool Copy(ID3D11DeviceContext* ctx)
+    // Which eye is being rendered is known only at tonemap. Move the
+    // candidate there, keeping the two private sets of GPU textures apart.
+    bool CopyTo(ID3D11DeviceContext* ctx, Capture& out, bool needVelocity)
+    {
+        if (&out == this) { return Copy(ctx, needVelocity); }
+        out.ClearInputs();
+        out.inputMotion_ = std::move(inputMotion_);
+        out.inputDepth_ = std::move(inputDepth_);
+        out.inputWidth = inputWidth;
+        out.inputHeight = inputHeight;
+        out.inputContext_ = inputContext_;
+        ClearInputs();
+        return out.Copy(ctx, needVelocity);
+    }
+
+    bool Copy(ID3D11DeviceContext* ctx, bool needVelocity = true)
     {
         motion = depth = nullptr;
         width = height = 0;
         const bool ready = ctx && ctx == inputContext_ && inputMotion_ && inputDepth_ &&
-                           Ensure(ctx);
+                           Ensure(ctx, needVelocity);
         if (ready) {
             // Whole mip 0. The private textures have no other mips and no
             // readback. No OM, shader, viewport or sampler state changes.
-            ctx->CopySubresourceRegion(motionCopy_.Get(), 0, 0, 0, 0, inputMotion_.Get(), 0, nullptr);
+            // Stereo can use depth with every motion blur slider set to
+            // zero. Leave t1/t3 null unless this frame copied velocity.
+            if (needVelocity && motionView_) {
+                ctx->CopySubresourceRegion(motionCopy_.Get(), 0, 0, 0, 0, inputMotion_.Get(), 0, nullptr);
+                motion = motionView_.Get();
+            }
             ctx->CopySubresourceRegion(depthCopy_.Get(), 0, 0, 0, 0, inputDepth_.Get(), 0, nullptr);
             width = inputWidth;
             height = inputHeight;
-            motion = motionView_.Get();
             depth = depthView_.Get();
         }
         ClearInputs();
@@ -94,6 +114,7 @@ private:
     ID3D11DeviceContext* inputContext_ = nullptr;
     ID3D11DeviceContext* cacheContext_ = nullptr;
     unsigned cacheWidth_ = 0, cacheHeight_ = 0;
+    bool cacheVelocity_ = false;
 
     bool Resource(ID3D11View* view, DXGI_FORMAT format, Texture& out)
     {
@@ -135,17 +156,19 @@ private:
         depthCopy_.Reset();
     }
 
-    bool Ensure(ID3D11DeviceContext* ctx)
+    bool Ensure(ID3D11DeviceContext* ctx, bool needVelocity)
     {
         // Cache failed allocations too. Don't retry a rejected format or
         // repeat a costly allocation failure on every frame.
-        if (cacheContext_ == ctx && cacheWidth_ == inputWidth && cacheHeight_ == inputHeight) {
-            return motionView_ && depthView_;
+        if (cacheContext_ == ctx && cacheWidth_ == inputWidth && cacheHeight_ == inputHeight &&
+            (!needVelocity || cacheVelocity_)) {
+            return depthView_ != nullptr;
         }
         ReleaseCopies();
         cacheContext_ = ctx;
         cacheWidth_ = inputWidth;
         cacheHeight_ = inputHeight;
+        cacheVelocity_ = needVelocity;
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         ctx->GetDevice(device.GetAddressOf());
         if (!device) { return false; }
@@ -155,16 +178,10 @@ private:
         d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        d.Format = DXGI_FORMAT_R16G16_FLOAT;
         D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
         srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         srv.Texture2D.MipLevels = 1;
         srv.Format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-        if (FAILED(device->CreateTexture2D(&d, nullptr, &motionCopy_)) ||
-            FAILED(device->CreateShaderResourceView(motionCopy_.Get(), nullptr, &motionView_))) {
-            ReleaseCopies();
-            return false;
-        }
         d.Format = DXGI_FORMAT_R32G8X24_TYPELESS;
         if (FAILED(device->CreateTexture2D(&d, nullptr, &depthCopy_))) {
             d.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
@@ -176,6 +193,17 @@ private:
         if (FAILED(device->CreateShaderResourceView(depthCopy_.Get(), &srv, &depthView_))) {
             ReleaseCopies();
             return false;
+        }
+        // An unavailable optional vector attachment must not take away
+        // the valid stereo depth scene or translational blur.
+        if (needVelocity) {
+            d.Format = DXGI_FORMAT_R16G16_FLOAT;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &motionCopy_)) ||
+                FAILED(device->CreateShaderResourceView(motionCopy_.Get(), nullptr, &motionView_))) {
+                motionView_.Reset();
+                motionCopy_.Reset();
+            }
         }
         return true;
     }

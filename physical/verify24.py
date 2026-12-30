@@ -12,10 +12,11 @@ binary = (out / 'LibOVRRT64_1.dll').read_bytes()
 schema = (out / 'launcher_schema.json').read_bytes()
 doc = json.loads(schema)
 launcher = 'DyingLightVR_Launcher.exe'
-assert manifest['build'] == '23'
+assert manifest['build'] == '24'
+assert manifest['build23'] == '1728912ffa8d20de61d2fd5530ca86c4afbdf3843b083036c9785b2e28d4154a'
 assert manifest['build22'] == '43c366a57fa3ad956df2ec132e27cd9c07a111c70c351a32f871e424f781d278'
-previous = [manifest['build22'], manifest['build21'], *manifest['other21']]
-assert len(set(previous)) == len(previous) >= 5
+previous = [manifest['build23'], manifest['build22'], manifest['build21'], *manifest['other21']]
+assert len(set(previous)) == len(previous) >= 6
 assert all(re.fullmatch('[0-9a-f]{64}', h) for h in previous)
 assert manifest['layer'] not in previous
 assert manifest['build20'] == '5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c'
@@ -24,12 +25,22 @@ assert hashlib.sha256(binary).hexdigest() == manifest['layer']
 assert hashlib.sha256(schema).hexdigest() == manifest['schema']
 assert hashlib.md5(binary).hexdigest() == doc['dll_md5']
 assert hashlib.sha256((out / 'Launcher' / launcher).read_bytes()).hexdigest() == manifest['upstream'][launcher]
-assert (out / 'Build23.exe').read_bytes() == Path('Build23.exe').read_bytes()
+assert (out / 'Build24.exe').read_bytes() == Path('Build24.exe').read_bytes()
 
 fork = (out / 'Launcher' / 'DyingLightVR_Physical.exe').read_bytes()
 assert b'DESKTOP CAMERA' in fork and hashlib.sha256(fork).hexdigest() == manifest['physical']
 assert manifest['physical'] != manifest['upstream'][launcher]
-assert re.fullmatch('[0-9a-f]{64}', manifest['legacySchema'])
+stock = json.loads(Path('settings_schema.json').read_bytes())
+stock_hud, = [r for r in stock['settings'] if r['key'] == 'ui_hud_follow_deg']
+for key, fixture in (('legacySchema', 'legacy-schema.json'), ('legacySchema23', 'legacy-schema23.json')):
+    data = (Path('build') / fixture).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == manifest[key]
+    legacy = {r['key']: r for r in json.loads(data)['settings']}
+    assert 'comfort_desktop_mode' not in legacy and legacy['comfort_desktop_fov_deg']['default'] == '90'
+    if key == 'legacySchema23':
+        assert legacy['ui_hud_follow_deg']['lo'] == 1
+    else:
+        assert legacy['ui_hud_follow_deg'] == stock_hud
 # Compare Build 20's defaults independently of the profile writer, including
 # the player's crouch and stairs settings which the writer deliberately skips.
 baseline = """
@@ -54,7 +65,9 @@ for key in ['comfort_free_reach_cm', 'comfort_climb_reach_cm',
             'comfort_holster_entry_pct', 'comfort_holster_dwell_ms',
             'comfort_eye_forward_mm', 'comfort_desktop_viewer', 'comfort_desktop_smooth_pct',
             'comfort_desktop_fov_deg', 'comfort_desktop_blur_pct', 'comfort_desktop_run_pct',
-            'comfort_desktop_object_pct', 'comfort_desktop_horizon', 'comfort_desktop_wide']:
+            'comfort_desktop_object_pct', 'comfort_desktop_horizon', 'comfort_desktop_wide',
+            'comfort_desktop_mode', 'comfort_desktop_focus_aim', 'comfort_desktop_focus_x_pct',
+            'comfort_desktop_focus_y_pct', 'comfort_desktop_focus_radius_pct', 'comfort_desktop_focus_fade_pct']:
     row, = [r for r in rows if r['key'] == key]
     assert key.encode() in binary and row['tab'] == 'comfort' and row['section'] == 'main', key
     assert not (row['restart'] or row['locked'] or row.get('show_if')), key
@@ -70,12 +83,12 @@ assert data in binary or data.replace(b'\n', b'\r\n') in binary, 'Desktop shader
 pe, = struct.unpack_from('<I', binary, 0x3C)
 signature, machine, _, build_id = struct.unpack_from('<4sHHI', binary, pe)
 assert signature == b'PE\0\0' and machine == 0x8664 and build_id
-assert build_id not in (0x6B34C291, 0x6B357239, 0x6B3579E1, 0x6B357A4A, 0x6B3579FA, 0x6B357A12, 0x6B357CC6)
-assert b'[MENU23] mapped' in binary, 'Missing VR Comfort menu fix'
-assert b'[VIEWER23]' in binary and b'Desktop Camera' in binary
+assert build_id not in (0x6B34C291, 0x6B357239, 0x6B3579E1, 0x6B357A4A, 0x6B3579FA, 0x6B357A12, 0x6B357CC6, 0x6B358470)
+assert b'[MENU24] mapped' in binary, 'Missing VR Comfort menu fix'
+assert b'[VIEWER24]' in binary and b'Desktop Camera' in binary
 stamp = f'{build_id:08X}'
 subprocess.run([str(Path('coopnet_logic.exe').resolve()), stamp], check=True)
-(out / 'Co-op.txt').write_text(f"""Dying Light VR 1.2.7 / Build 23
+(out / 'Co-op.txt').write_text(f"""Dying Light VR 1.2.7 / Build 24
 
 Both players need the 1.2.7 mod data. Start a private online session.
 For a monitor player, use the included 1.2.7 launcher and Launch Flat.
@@ -91,4 +104,4 @@ the custom VR builds differ. Reapply this ZIP after a stock 1.2.7 Repair.
 Matching IDs check the VR layer. Test joining, hand motion and reconnecting
 in game to verify the session. Flat players do not need a VR pose ID.
 """, encoding='ascii')
-print(f"Build 23 verified, {len(baseline.split())} existing defaults, pose ID {stamp}")
+print(f"Build 24 verified, {len(baseline.split())} existing defaults, pose ID {stamp}")

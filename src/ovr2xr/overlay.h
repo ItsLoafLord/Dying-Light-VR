@@ -123,7 +123,7 @@ void OverlayRenderToMirror(ID3D11Texture2D* dst);
 struct MirrorEffect {
     ID3D11PixelShader* shader;
     ID3D11Buffer* constants;
-    ID3D11ShaderResourceView* inputs[2]; // motion and depth, borrowed for this image
+    ID3D11ShaderResourceView* inputs[4]; // primary and left motion/depth pairs, borrowed for this image
 };
 int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D11ShaderResourceView* srv, const float uv[4],
                              bool premultiplied = false, MirrorEffect* effect = nullptr);

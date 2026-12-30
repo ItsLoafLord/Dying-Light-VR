@@ -1,7 +1,7 @@
 // Replay the stock bootstrap's GBuffer-open and tonemap notifications with
 // the 1.2.7 attachment formats on a software D3D11 device.
 #define NOMINMAX
-#include "viewer_capture.h"
+#include "viewer_stream.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -88,12 +88,119 @@ static void Verify(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11ShaderReso
     ctx->Unmap(staging.Get(), 0);
 }
 
+// Use the shipping stream and actual GBuffer formats, including when
+// two eyes successively overwrite one set of engine attachments.
+static void CheckStream(ID3D11Device* dev, ID3D11DeviceContext* ctx)
+{
+    dlvr::deskmirror::MotionStream stream;
+    Scene scene(dev, 64, 48);
+    struct { ID3D11ShaderResourceView* inputs[4]{}; } effect;
+    ComPtr<ID3D11Texture2D> atlas;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 128;
+    desc.Height = 48;
+    desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    DX(dev->CreateTexture2D(&desc, nullptr, &atlas));
+    constexpr float optics[2][4] = {{1.381f,.8419f,.9657f,1.4281f},
+                                     {.8419f,1.381f,.9657f,1.4281f}};
+    const auto pass = [&](int eye) {
+        const auto& f = optics[eye];
+        const float sx = 2.f/(f[0]+f[1]), sy = 2.f/(f[2]+f[3]);
+        const float cx = (f[0]-f[1])/(f[0]+f[1]), cy = (f[3]-f[2])/(f[2]+f[3]);
+        const float vp[16] = {sx,0,cx,sx*(eye ? -.032f : .032f),
+                              0,sy,cy,0, 0,0,0,.05f, 0,0,1,0};
+        scene.Bind(ctx);
+        stream.Bind();
+        if (eye) { scene.Paint(ctx, -.5f, .25f, .75f); }
+        else { scene.Paint(ctx, .25f, -.5f, .125f); }
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        stream.Scene(vp, optics);
+        if (stream.Active()) { stream.pair.Composite(atlas.Get()); }
+    };
+    dlvr::desktop21::Settings cfg;
+    dlvr::desktop21::Constants cb{};
+    const auto attach = [&](bool stereo, bool continuous) {
+        cb = {};
+        cb.stereo.enabled = stereo ? 1.f : 0.f;
+        stream.Attach(cb, effect, atlas.Get(), 1, cfg, continuous);
+    };
+    const float z1 = .125f, z2 = .75f;
+    const std::uint16_t first[] = {0x3400, 0xb800}, second[] = {0xb800, 0x3400};
+    cfg.runPct = cfg.objectPct = 0;
+    stream.Submit(dev, 1, true, 1., true, false);
+    pass(1);
+    pass(0);
+    stream.Submit(dev, 1, true, 1.01, true, false);
+    CHECK(stream.StereoReady(atlas.Get()) && !stream.StereoReady(nullptr));
+    CHECK(stream.projection[0].eye == 0 && stream.projection[1].eye == 1);
+    attach(true, false);
+    CHECK(cb.stereo.enabled == 1.f && cb.motion[2] > 0 && !cb.motion[3]);
+    CHECK(cb.geometry[0] == 64 && cb.leftGeometry[1] == 48 && stream.copied == 2);
+    CHECK(!effect.inputs[0] && !effect.inputs[2] && effect.inputs[1] != effect.inputs[3]);
+    Verify(dev, ctx, effect.inputs[1], DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, &z2);
+    Verify(dev, ctx, effect.inputs[3], DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, &z1);
+
+    cfg.runPct = 50;
+    cfg.objectPct = 30;
+    pass(0);
+    pass(1);
+    stream.Submit(dev, 1, true, 1.02, true, true);
+    attach(true, true);
+    CHECK(cb.motion[0] > 0 && !cb.motion[1] && cb.motion[3] && !effect.inputs[0] && !effect.inputs[2]);
+    pass(0);
+    pass(1);
+    stream.Submit(dev, 1, true, 1.03, true, true);
+    attach(true, true);
+    CHECK(cb.motion[0] > 0 && cb.motion[1] > 0 && cb.motion[3] && effect.inputs[0] != effect.inputs[2]);
+    CHECK(cb.reproject[0] > .999f && cb.leftReproject[0] > .999f);
+    Verify(dev, ctx, effect.inputs[0], DXGI_FORMAT_R16G16_FLOAT, second);
+    Verify(dev, ctx, effect.inputs[1], DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, &z2);
+    Verify(dev, ctx, effect.inputs[2], DXGI_FORMAT_R16G16_FLOAT, first);
+    Verify(dev, ctx, effect.inputs[3], DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, &z1);
+
+    pass(1);
+    stream.Submit(dev, 1, true, 1.04, true, true); // only one fresh depth
+    CHECK(!stream.StereoReady(atlas.Get()));
+    attach(true, true);
+    CHECK(!cb.stereo.enabled && !cb.motion[3]);
+    for (auto* view : effect.inputs) { CHECK(!view); }
+    pass(0);
+    pass(1);
+    stream.Submit(dev, 1, true, 1.05, true, true);
+    CHECK(stream.StereoReady(atlas.Get()));
+    attach(true, true);
+    CHECK(cb.stereo.enabled && !cb.motion[3]); // no history across gap
+    pass(0);
+    pass(1);
+    pass(1);
+    stream.Submit(dev, 1, true, 1.06, true, true);
+    CHECK(!stream.StereoReady(atlas.Get())); // repeated eye
+    stream.Submit(dev, 1, true, 1.07, false, true);
+    const auto oldCopies = stream.copied;
+    for (int n = 1; n <= 2; ++n) {
+        pass(0);
+        pass(1);
+        stream.Submit(dev, 1, true, 1.07+.01*n, false, true);
+        CHECK(!stream.StereoReady(atlas.Get()) && stream.copied == oldCopies+n);
+    }
+    attach(false, true);
+    CHECK(cb.motion[3] && effect.inputs[0] && effect.inputs[1] && !effect.inputs[2] && !effect.inputs[3]);
+    stream.Submit(dev, 1, false, 1.10, false, false);
+    pass(0);
+    pass(1);
+    CHECK(!stream.Active() && stream.copied == oldCopies+2);
+    stream.Stop();
+}
+
 int main()
 {
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
     DX(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
                          &dev, nullptr, &ctx));
+    CheckStream(dev.Get(), ctx.Get());
     Capture cap;
     CHECK(!cap.Bind(nullptr) && !cap.Copy(ctx.Get()));
     CHECK(!cap.Bind(ctx.Get()));
@@ -138,5 +245,5 @@ int main()
     cap.Shutdown();
     cap.Shutdown();
     CHECK(!cap.motion && !cap.depth && !cap.width && !cap.inputWidth);
-    std::puts("WARP: object motion and depth, signed UV, eye isolation, stale rejection and resize passed.");
+    std::puts("WARP: dual depth, velocity, mono fallback, stale rejection, isolation and resize passed.");
 }

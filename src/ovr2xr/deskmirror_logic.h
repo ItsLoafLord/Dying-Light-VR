@@ -8,6 +8,19 @@ namespace dlvr {
 namespace deskmirror {
 
 struct RectI { int x, y, w, h; };          // a region of the eye texture, pixels
+// Shared atlas only. An overlapping or out-of-bounds source must never
+// be sampled as a second eye, even if the scene matrices are valid.
+inline bool StereoRects(const RectI& left, const RectI& right, unsigned width, unsigned height)
+{
+    const auto inside = [=](const RectI& r) {
+        return r.x >= 0 && r.y >= 0 && r.w >= 2 && r.h >= 2 &&
+               static_cast<unsigned>(r.x) + r.w <= width && static_cast<unsigned>(r.y) + r.h <= height;
+    };
+    return inside(left) && inside(right) && left.w == right.w && left.h == right.h &&
+           (int64_t(left.x) + left.w <= right.x || int64_t(right.x) + right.w <= left.x ||
+            int64_t(left.y) + left.h <= right.y || int64_t(right.y) + right.h <= left.y);
+}
+
 struct RectF { double x, y, w, h; };       // the source rectangle actually sampled, pixels
 
 // a / (a + b): where the forward direction sits across a frustum with tangents a (left / up) and b (right / down), measured from the

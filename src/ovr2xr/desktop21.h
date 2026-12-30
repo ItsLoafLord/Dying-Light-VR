@@ -8,12 +8,26 @@ namespace dlvr::desktop21 {
 struct Settings {
     bool enabled = true;
     int smoothPct = 50;
-    int fovDeg = 90;
+    int fovDeg = 100;
     int blurPct = 0;
     int runPct = 55;
     int objectPct = 35;
     bool horizon = false;
     bool wide = true;
+    int mode = 0; // dual, wide right, wide left, centered right
+    bool followAim = true;
+    int focusXPct = 50, focusYPct = 50;
+    float focusRadiusPct = 7.5f, focusFadePct = 34.5f;
+
+    int PrimaryEye() const { return mode == 2 ? 0 : 1; }
+    bool Centered() const { return mode != 1 && mode != 2; }
+    void ManualFocus(float (&out)[4]) const
+    {
+        out[0] = focusXPct * .01f;
+        out[1] = focusYPct * .01f;
+        out[2] = focusRadiusPct * .01f;
+        out[3] = focusFadePct * .01f;
+    }
 };
 inline Settings tuning{};
 
@@ -112,6 +126,9 @@ struct Frustum {
         const double l = std::atan(left * guard), r = std::atan(right * guard);
         const double vertical = Min(up,down) * guard * aspect;
         double half = Min(.5*rad*Limit(cfg.fovDeg,50.,120.), .5*(l+r));
+        // In centered modes a missing eye can reduce coverage. Never
+        // compensate for that loss by rotating the optical axis.
+        if (cfg.Centered()) { half = Min(half, Min(l,r)); }
         const auto yaw = [=](double h) { return Limit(0., h-r, l-h); };
         half = Min(half, std::atan(vertical));
         const auto fitsHeight = [&](double h) {
@@ -189,6 +206,22 @@ struct Viewer {
     bool Continuous() const { return continuous_; }
     float EffectiveHFov() const { return static_cast<float>(2. * std::atan(previous_.x) / detail::rad); }
 
+    // Aiming targets arrive in meters relative to the rendered head.
+    // Project through the actual smoothed, leveled picture. On failure
+    // leave the configured manual position and blur radii untouched.
+    bool ProjectAim(const float* local, float* uv, float eyeX = 0.f) const
+    {
+        if (!valid_ || !local || !uv) { return false; }
+        const auto v = (display_.Inverse()*source_).Rotate({local[0]-eyeX,local[1],local[2]});
+        if (!(v.z < -.05) || !std::isfinite(v.z)) { return false; }
+        const double u = .5 + .5*v.x/(-v.z*previous_.x);
+        const double y = .5 - .5*v.y/(-v.z*previous_.y);
+        if (!(u >= 0 && u <= 1 && y >= 0 && y <= 1)) { return false; }
+        uv[0] = static_cast<float>(u);
+        uv[1] = static_cast<float>(y);
+        return true;
+    }
+
     bool Update(Frame& out, const Settings& cfg, Quat pose, double timeSeconds,
                 float left, float right, float up, float down, float aspect)
     {
@@ -210,7 +243,7 @@ struct Viewer {
         const double dt = timeSeconds - lastTime_;
         const double angle = (source_.Inverse()*eye).Angle();
         const bool snap = !valid_ || dt < 0 || dt > .100 || angle > 25.*rad ||
-            (dt == 0 && angle > 1.e-6) || cfg.wide != lastCfg_.wide || cfg.fovDeg != lastCfg_.fovDeg ||
+            (dt == 0 && angle > 1.e-6) || cfg.mode != lastCfg_.mode || cfg.wide != lastCfg_.wide || cfg.fovDeg != lastCfg_.fovDeg ||
             cfg.smoothPct != lastCfg_.smoothPct || cfg.horizon != lastCfg_.horizon ||
             left != previous_.left || right != previous_.right || up != previous_.up ||
             down != previous_.down || aspect != aspect_;

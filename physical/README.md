@@ -1,12 +1,14 @@
-# Dying Light VR 1.2.7 · Build 23 Desktop Camera
+# Dying Light VR 1.2.7 · Build 24 Dual Eye Desktop Camera
 
 This unofficial Windows x64 ZIP includes a custom launcher with **Desktop Camera**. **Set up 1.2.7** opens the original launcher for first-time setup. **Open launcher** opens the custom one. The installer, fork launcher and replacement DLL are unsigned. First-time setup downloads official game data and runtime files. No PowerShell scripts are required.
 
-## New in Build 23
+## New in Build 24
 
-Close the game and launcher. Choose **Apply Build 23** with **Use Build 23 VR Comfort defaults** unchecked. This keeps your existing profile except that the previous minimum HUD follow angle of 15° moves to 1°. Other saved angles, wait time and glide time stay as set. A local Build 21 Vectors or Build 22 can upgrade directly if the installed DLL, launcher schema and backup marker agree. Keep the original backup intact if verification fails.
+Close the game and launcher. Choose **Apply Build 24** with **Reset VR Comfort, HUD angle and Desktop Camera to Build 24 defaults** unchecked. The desktop camera starts in **Dual eye (centered)**. The old 90° desktop FOV changes to 100° on the first upgrade. Other saved FOV values carry over. If you prefer 90°, select it again after installing. Existing Build 23 HUD and movement settings carry over too. Older builds still get the earlier HUD migration from 15° to 1°.
 
-Hold L3 + R3 for two seconds in game, then select **Desktop Camera**. Its nine settings are also available through **Build23.exe → Open launcher → Desktop Camera** while the game is closed. The original launcher still shows them in VR Comfort. The first headset menu open logs `[MENU23] mapped 68 settings, 9 on Desktop Camera`.
+Hold L3 + R3 for two seconds in game and select **Desktop Camera**, or open **Build24.exe → Open launcher → Desktop Camera** while the game is closed. All 15 controls are available in both menus. The original launcher lists these settings in VR Comfort. The first headset menu open logs `[MENU24] mapped 74 settings, 15 on Desktop Camera`.
+
+Local Builds 21 Vectors, 22 and 23 can upgrade directly if the installed DLL, launcher schema and backup marker agree. Keep the original backup intact if verification fails.
 
 ### HUD follow
 
@@ -20,29 +22,35 @@ The adjustment follows your horizontal look direction. It moves the tracked hand
 
 ### Desktop Camera
 
-Leave **Desktop mirror** and **Stabilized desktop viewer** on to see the right eye in the existing game window. The viewer smooths rotation and fits the image inside the rendered eye. It keeps the existing 60 fps mirror cap. It does not change tracking or create a second window. Headset-only overlays may be absent. The original mirror handles menus and serves as a fallback if the effect cannot run.
+Leave **Desktop mirror** and **Stabilized desktop viewer** on. The viewer reconstructs a single picture from both rendered eyes using each eye’s depth. It runs in the existing game window with a 60 fps mirror cap. This affects the monitor only. Menus retain their usual mirror view. Headset-only overlays may be absent.
 
 | Desktop Camera control | Default | Adjustment |
 | --- | --- | --- |
-| Desktop mirror | On | Show the right eye in the existing game window. |
+| Desktop mirror | On | Show the camera in the existing game window. |
 | Stabilized desktop viewer | On | Turn off to compare with the original desktop mirror. |
+| Desktop camera source | Dual eye (centered) | Choose a centered dual view, wide right or left eye, or centered single eye. |
 | Desktop smoothing | 50% | Use 0–100%. Higher values follow turns more slowly. |
-| Desktop horizontal FOV | 90° | Request 50–120°. The actual field of view may be narrower to keep all four corners in the selected eye. |
+| Desktop horizontal FOV | 100° | Request 50–120°. The available image and smoothing margin set the limit. |
 | Desktop running blur | 55% | Blur passing scenery as you move. Try 70% for stronger streaks when sprinting. |
 | Desktop object blur | 35% | Blur moving surfaces with valid object vectors. Try zero to isolate scenery motion. |
 | Desktop turn blur | 0% | Try 20% for a softer edge during pans. |
 | Level desktop horizon | Off | Turn on to reduce roll within the available image. |
 | Desktop 16:9 framing | On | Fit widescreen inside the window with black bars as needed. Turn off to fill the window. |
+| Follow aim point | On | Protect the active 3D gun, bow or grapple target. Disable for fixed focus. |
+| Focus X | 50% | Set the manual position from left to right, 0–100%. |
+| Focus Y | 50% | Set the manual position from top to bottom, 0–100%. |
+| Clear radius | 7.5% | Set the sharp circle around the focus, 0–50% of picture height. |
+| Fade width | 34.5% | Increase blur gradually across 0–100% of picture height. Zero gives a hard edge. |
 
 **16:9 framing** fits the delivered image once. A 2560 × 1440 window uses the full frame. A 4992 × 2688 stereo-sized capture with a 2496 × 2688 client uses narrow side bars. Turn framing off to fill the output at its native aspect.
 
-**Horizontal FOV** requests 50° to 120°. The headset tab shows the last actual gameplay FOV. Close the menu and resume play before checking a new value. The available eye image limits the widest FOV. With an asymmetric right eye, wider angles shift the desktop view slightly toward the outer edge. Try 75° if you want a more centered capture, or 90° for a wider view. Neither setting changes what you see in the headset.
+**Framing.** Dual eye keeps the center aligned with the headset’s forward axis and uses each eye’s outer edge. The two wide single-eye options can shift toward the selected side. Centered single eye uses the right eye with a narrower crop. When the game supplies an incomplete pair, mismatched depth or alternate-eye rendering, dual eye falls back to that centered crop. The original mirror remains available if the shader cannot run.
 
-Running blur uses the depth of each surface and the distance the camera traveled between frames. It increases naturally with speed. Object blur reads the engine motion vectors used by the DLSS path before camera motion is added. This lets you turn your head without adding turn blur. The viewer protects the center and fades both effects near your hands. Surfaces without useful motion vectors may stay sharp.
+**Blur focus.** To place the sharp area yourself, turn off **Follow aim point**. Try **Focus X 50%** and **Focus Y 60%** for a point just below center. These coordinates exclude the black bars. They also apply whenever there is no usable on-screen aim target. The launcher preview shows the manual position. The inner circle stays sharp and the outer circle marks full blur. Set both radius and fade to zero to remove the protected area. These controls apply to turn, running and object blur.
 
-Compare a corridor sprint with a moving enemy crossing the edge of the picture while standing still. Look for `[VIEWER21] first matched scene` and a positive `vectorDraws` count in `dlvr_ovr2xr.log`. If the eye, depth, motion or camera data cannot be matched, the viewer skips running and object blur. It also skips both during alternate-eye rendering. To stop the extra texture copies, set running and object blur to 0%. Turn blur works independently.
+**Motion.** Running blur uses depth and camera travel. Object blur uses the motion vectors supplied to the upscaler. Both fade near your hands and pause when their inputs are missing. Turn blur works independently. To avoid the extra depth and vector copies, choose a single-eye mode and set running and object blur to zero.
 
-Check the monitor during a slow pan, a quick head turn and a menu open and close. In `dlvr_ovr2xr.log`, `[VIEWER23]` reports the output aspect, framing and requested and effective FOV and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
+**Check a recording.** Face a doorframe, sprint past it, then pan across the scene with a weapon raised. Check for double edges on nearby hands and railings. Reopen Desktop Camera after gameplay to see the last source, effective FOV and focus mode. Look for `[VIEWER24]` with `dual=1` and `effectiveHFov=100.00` in `dlvr_ovr2xr.log` when the full view fits. The 30-second summary counts dual-eye and motion-blurred draws separately.
 
 ## Reach and holsters
 
@@ -121,19 +129,19 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build23.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build24.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 22 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 23** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 23** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 23**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 23 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 24** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 24** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 24**. If already on 1.2.7, use Launch Flat directly. |
 
-Leave **Use Build 23 VR Comfort defaults** unchecked to keep saved values. Checking the box resets HUD follow angle, eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
+Leave **Reset VR Comfort, HUD angle and Desktop Camera to Build 24 defaults** unchecked to keep saved values. Checking the box resets HUD follow angle, eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 23. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 24. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 23** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
+**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 24** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
 
 **Co-op** requires the same 1.2.7 mod data on each PC. Have the VR player host a private session and invite the friend. Use the same ZIP on both VR PCs. For tracked arms, enable **Show my arms to co-op players**. Match the build ID in **Co-op.txt** to the current `[COOPNET] INSTALLED` line in each VR player's `dlvr_ovr2xr.log`. Two copies can both show 1.2.7 in the launcher while running different VR layers. Test a wave with each hand, a ledge grab and a reconnect. A flat player can skip the VR pose check. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 

@@ -58,16 +58,25 @@ hand_edits = ''.join(f'{key}=0\n' for key, *_ in hands)
 viewer = (
     ('comfort_eye_forward_mm', 'int', '15', 0, 40),
     ('comfort_desktop_viewer', 'bool', '1', 0, 1),
+    ('comfort_desktop_mode', 'int', '0', 0, 3),
     ('comfort_desktop_smooth_pct', 'int', '50', 0, 100),
-    ('comfort_desktop_fov_deg', 'int', '90', 50, 120),
+    ('comfort_desktop_fov_deg', 'int', '100', 50, 120),
     ('comfort_desktop_blur_pct', 'int', '0', 0, 100),
     ('comfort_desktop_run_pct', 'int', '55', 0, 100),
     ('comfort_desktop_object_pct', 'int', '35', 0, 100),
     ('comfort_desktop_horizon', 'bool', '0', 0, 1),
     ('comfort_desktop_wide', 'bool', '1', 0, 1),
+    ('comfort_desktop_focus_aim', 'bool', '1', 0, 1),
+    ('comfort_desktop_focus_x_pct', 'int', '50', 0, 100),
+    ('comfort_desktop_focus_y_pct', 'int', '50', 0, 100),
+    ('comfort_desktop_focus_radius_pct', 'float', '7.5', 0, 50),
+    ('comfort_desktop_focus_fade_pct', 'float', '34.5', 0, 100),
 )
 viewer_edits = ('comfort_eye_forward_mm=0\ncomfort_desktop_viewer=0\ncomfort_desktop_smooth_pct=0\n'
                 'comfort_desktop_fov_deg=103\ncomfort_desktop_blur_pct=27\ncomfort_desktop_run_pct=0\ncomfort_desktop_object_pct=73\ncomfort_desktop_horizon=1\ncomfort_desktop_wide=0\n')
+focus_edits = ('comfort_desktop_mode=2\ncomfort_desktop_focus_aim=0\n'
+               'comfort_desktop_focus_x_pct=0\ncomfort_desktop_focus_y_pct=77\n'
+               'comfort_desktop_focus_radius_pct=10.5\ncomfort_desktop_focus_fade_pct=0\n')
 position = (
     ('comfort_body_position_lock', 'bool', '1', 1),
     ('comfort_body_side_pct', 'int', '100', 100),
@@ -106,7 +115,7 @@ def profile():
     assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
     assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
     settings = json.loads(read(schema))['settings']
-    assert meta['build'] == '23'
+    assert meta['build'] == '24'
     hud, = [r for r in settings if r['key'] == 'ui_hud_follow_deg']
     assert (hud['lo'], hud['hi'], hud['default'], hud['type'], hud['tab'], hud['section']) == (1, 120, '1', 'float', 'hud', 'hud_panel')
     assert not hud['restart'] and not hud['locked']
@@ -148,7 +157,10 @@ def profile():
     for key, kind, default, lo, hi in viewer:
         row, = [r for r in settings if r['key'] == key]
         assert row['label'] and (row['type'], row['lo'], row['hi']) == (kind, lo, hi)
-        assert row['items'] == (['Off', 'On'] if kind == 'bool' else [])
+        if key == 'comfort_desktop_mode':
+            assert row['items'] == ['Dual eye (centered)', 'Right eye (wide)', 'Left eye (wide)', 'Single eye (centered)']
+        else:
+            assert row['items'] == (['Off', 'On'] if kind == 'bool' else [])
         assert 'show_if' not in row
         recommended[key] = default
     # The DLL and launcher supply defaults for unset values. The optional
@@ -222,7 +234,7 @@ def profile():
     assert meta['build18'] == 'e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604'
     assert meta['build19'] == '5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44'
     assert meta['build20'] == '5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c'
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17', 'build18', 'build19', 'build20', 'build21', 'build22'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17', 'build18', 'build19', 'build20', 'build21', 'build22', 'build23'):
         version = int(previous[-2:])
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
@@ -251,11 +263,14 @@ def profile():
             write(cfg, read(cfg) + hand_edits + 'cam_eye_forward=1.15\n')
         if version >= 21:
             write(cfg, read(cfg) + viewer_edits + 'overlay_advanced=1\n')
-            turn = '15.00' if version == 22 else '33'
+            turn = '15.00' if version >= 22 else '33'
             write(cfg, read(cfg) + f'ui_hud_follow_deg={turn}\nui_hud_follow_delay_ms=0\nui_hud_follow_ms=220\n')
         if version >= 18:
             write(cfg, read(cfg) + position_edits + 'comfort_body_follows_head=1\n')
-            previous_settings = read(cfg).replace('ui_hud_follow_deg=15.00', 'ui_hud_follow_deg=1').splitlines()
+            expected = read(cfg)
+            if version < 23:
+                expected = expected.replace('ui_hud_follow_deg=15.00', 'ui_hud_follow_deg=1')
+            previous_settings = expected.splitlines()
         saved = digest(cfg)
         run(exe, '--install', game)
         if version >= 21:
@@ -328,32 +343,42 @@ def profile():
     run(exe, '--install', game)
     assert digest(dll) == meta['layer'] == read(ready)
     assert set(viewer_edits.splitlines()) <= set(read(cfg).splitlines())
-    # A local 21 has a linker-specific hash. The installed schema, DLL
-    # identity and ready marker must agree before allowing this upgrade.
-    write(dll, 'simulated local 21')
-    write(ready, digest(dll))
-    current_schema = read(Path('build/legacy-schema.json'))
-    assert digest(Path('build/legacy-schema.json')) == meta['legacySchema']
-    assert json.loads(current_schema)['dll_md5'] == '0' * 32
-    assert current_schema.count(doc_hash := json.loads(current_schema)['dll_md5']) == 1
-    run(exe, '--install', game, refused=True)  # wrong DLL identity in the schema
-    local_schema = current_schema.replace(doc_hash, digest(dll, 'md5'))
-    write(schema, local_schema.replace('comfort_desktop_run_pct', 'comfort_desktop_bad_pct'))
-    run(exe, '--install', game, refused=True)  # correct identity, mismatched rows
-    write(schema, local_schema)
-    write(ready, 'f' * 64)
-    run(exe, '--install', game, refused=True)  # wrong backup marker
-    write(ready, digest(dll))
-    before_local = read(cfg).splitlines()
-    run(exe, '--install', game)
-    assert digest(dll) == meta['layer'] == read(ready)
-    assert digest(schema) == meta['schema'] and read(cfg).splitlines() == before_local
-    assert digest(backup / dll.name) == original[dll]
+    # Local builds have unique linker timestamps. Require the installed
+    # schema, DLL identity and ready marker to agree for each schema format.
+    for version, fixture, identity in ((21, 'legacy-schema.json', 'legacySchema'),
+                                       (23, 'legacy-schema23.json', 'legacySchema23')):
+        write(dll, f'simulated local {version}')
+        write(ready, digest(dll))
+        template = Path('build') / fixture
+        current_schema = read(template)
+        assert digest(template) == meta[identity]
+        doc_hash = json.loads(current_schema)['dll_md5']
+        assert doc_hash == '0' * 32 and current_schema.count(doc_hash) == 1
+        run(exe, '--install', game, refused=True)  # wrong DLL identity in the schema
+        local_schema = current_schema.replace(doc_hash, digest(dll, 'md5'))
+        write(schema, local_schema.replace('comfort_desktop_run_pct', 'comfort_desktop_bad_pct'))
+        run(exe, '--install', game, refused=True)  # correct identity, mismatched rows
+        write(schema, local_schema)
+        write(ready, 'f' * 64)
+        run(exe, '--install', game, refused=True)  # wrong backup marker
+        write(ready, digest(dll))
+        # The old 90 default moves to 100 even with decimal formatting.
+        # A HUD angle of 15 is a user choice from Build 23 onward.
+        write(cfg, 'mirror=1\nui_hud_follow_deg=15\n Comfort_Desktop_FOV_Deg = 90.00\n'
+              'comfort_desktop_blur_pct=25\ncomfort_body_follows_head=1\n')
+        expected = read(cfg).replace('90.00', '100')
+        if version < 23:
+            expected = expected.replace('ui_hud_follow_deg=15', 'ui_hud_follow_deg=1')
+        run(exe, '--install', game)
+        assert digest(dll) == meta['layer'] == read(ready)
+        assert digest(schema) == meta['schema'] and read(cfg) == expected
+        assert digest(backup / dll.name) == original[dll]
+    write(cfg, 'mirror=1\nui_hud_follow_deg=1\ncomfort_body_follows_head=1\n')
     # An ordinary reinstall keeps explicit settings, including zeros.
     # Set these explicitly before Repair so even a fresh stock schema cannot lose them.
     write(cfg, read(cfg) + 'comfort_body_alignment_pct=0\ncomfort_crouch_blend_ms=0\ncomfort_animation_lock=0\ncomfort_stand_follow_ms=0\ncomfort_direction_deg=0\n'
           'comfort_direct_pelvis=0\ncomfort_hip_center_pct=0\ncomfort_chest_clearance_cm=0\n'
-          'comfort_reuse_neutral=0\ncomfort_early_posture=0\ncomfort_parkour_ms=0\ncomfort_correction_log=0\n' + position_edits + hand_edits + viewer_edits)
+          'comfort_reuse_neutral=0\ncomfort_early_posture=0\ncomfort_parkour_ms=0\ncomfort_correction_log=0\n' + position_edits + hand_edits + viewer_edits + focus_edits)
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
@@ -392,7 +417,14 @@ def profile():
     assert_refused(release, read(release).replace('1.2.7', '1.2.8'))
     assert_refused(release, read(release).replace(meta['stock'], '0' * 32))
     originals = {p: digest(p) for p in backup.iterdir() if p != ready}
-    for version in ('20', '23'):
+    for version in ('20', '24'):
+        if version == '24':
+            # Deliberate edits after installing 24 survive both reapply and Repair.
+            write(cfg, read(cfg).replace('comfort_desktop_fov_deg=103', 'comfort_desktop_fov_deg=90')
+                  .replace('ui_hud_follow_deg=1\n', 'ui_hud_follow_deg=15\n'))
+            before_reapply = digest(cfg)
+            run(exe, '--install', game)
+            assert digest(cfg) == before_reapply
         shutil.copyfile(stock, dll)
         write(schema, 'simulated reverted schema')
         before = {p.name: digest(p) for p in (dll, cfg, binds, schema)}
@@ -404,11 +436,11 @@ def profile():
         assert digest(dll) == read(ready) == meta['layer'] and digest(schema) == meta['schema']
         assert sorted(read(cfg).splitlines()) == values
         assert all(digest(p) == value for p, value in originals.items())
-    # Apply the optional profile on an existing 23 and upgrades from 08 through 22.
+    # Apply the optional profile on an existing 24 and upgrades from 08 through 23.
     # Include duplicate and mixed-case old settings to check last-value behavior.
     untouched = ['overlay_advanced=1', 'mirror=0', 'cam_eye_forward=1.15', 'roomscale_enable=0', 'comfort_deadzone_crouch_deg=2', 'rig_arm_fit_follow_cm=3', 'rig_arm_fit_shoulder_cm=8']
-    for previous in ('23', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22'):
-        if previous != '23':
+    for previous in ('24', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23'):
+        if previous != '24':
             write(dll, 'simulated build' + previous)
             write(ready, meta['build' + previous])
         write(cfg, '\n'.join(untouched) + '\ncomfort_walk_follow_ms=5\ncomfort_sprint_follow_ms=5\n'
@@ -419,16 +451,16 @@ def profile():
               'comfort_body_alignment_pct=0\n Comfort_Body_Alignment_Pct = 47\ncomfort_body_alignment_return_ms=0\n'
               'comfort_direct_pelvis=0\ncomfort_hip_center_pct=0\ncomfort_chest_clearance_cm=0\n'
               'comfort_reuse_neutral=0\ncomfort_early_posture=0\ncomfort_parkour_ms=0\ncomfort_correction_log=0\n Comfort_parkour_ms = 84\n'
-              'comfort_direction_deg=0\n Comfort_direction_deg = 29\n Comfort_Torso_Twist_Deg = 56\n' + torso_edits + animation_edits + position_edits + hand_edits + viewer_edits)
+              'comfort_direction_deg=0\n Comfort_direction_deg = 29\n Comfort_Torso_Twist_Deg = 56\n' + torso_edits + animation_edits + position_edits + hand_edits + viewer_edits + focus_edits)
         saved = digest(cfg)
         run(exe, '--install-defaults', game)
         assert digest(dll) == meta['layer'] and digest(schema) == meta['schema']
         assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous}-*/ovr2xr.txt')}
         expected = untouched + ['comfort_body_follows_head=1'] + [f'{k}={v}' for k, v in recommended.items()]
         assert sorted(read(cfg).splitlines()) == sorted(expected)
-        snapshots = set(config.glob('PhysicalTurning-23-*'))
+        snapshots = set(config.glob('PhysicalTurning-24-*'))
         run(exe, '--install-defaults', game)
-        assert set(config.glob('PhysicalTurning-23-*')) == snapshots
+        assert set(config.glob('PhysicalTurning-24-*')) == snapshots
         assert digest(backup / dll.name) == original[dll]
     # An unchanged defaults profile should not skip reinstalling a repaired DLL.
     saved = digest(cfg)
@@ -440,7 +472,7 @@ def profile():
     assert not schema.exists() and not backup.exists()
     # Restore also works directly after Repair. Keep the user's last profile in the undo folder.
     run(exe, '--install', game)
-    write(cfg, read(cfg) + hand_edits + viewer_edits)
+    write(cfg, read(cfg) + hand_edits + viewer_edits + focus_edits)
     saved = digest(cfg)
     shutil.copyfile(stock, dll)
     undo = set(config.glob('PhysicalTurning-before-restore-*'))
@@ -449,7 +481,7 @@ def profile():
     assert digest(added / cfg.name) == saved and digest(added / dll.name) == original[dll]
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 to 22 upgrades, local profiles, HUD migration, eye migration, defaults, saved settings, idempotency, Repair and restore passed.')
+    print('Install, mismatch refusal, 01 to 23 upgrades, local profiles, HUD and desktop FOV migration, eye migration, defaults, saved settings, idempotency, Repair and restore passed.')
 
 
 def launcher():
@@ -492,7 +524,7 @@ def launcher():
     settings = config / 'ovr2xr.txt'
     write(settings, read(settings) + '\ncomfort_body_alignment_pct=0\ncomfort_body_alignment_return_ms=0\ncomfort_stand_follow_ms=90\ncomfort_deadzone_stand_deg=18\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_direction_deg=0\ncomfort_ground_anchor=0\ncomfort_eye_anchor=1\ncomfort_crouch_blend_ms=0\n'
           'comfort_direct_pelvis=0\ncomfort_hip_center_pct=42\ncomfort_chest_clearance_cm=11\n'
-          'comfort_reuse_neutral=0\ncomfort_early_posture=0\ncomfort_parkour_ms=75\ncomfort_correction_log=0\n' + torso_edits + animation_edits + position_edits + hand_edits + viewer_edits)
+          'comfort_reuse_neutral=0\ncomfort_early_posture=0\ncomfort_parkour_ms=75\ncomfort_correction_log=0\n' + torso_edits + animation_edits + position_edits + hand_edits + viewer_edits + focus_edits)
     flat = {p: digest(p) for p in (config / 'flat_coop').rglob('*') if p.is_file()}
     assert flat
     mode('flat', custom=True)
@@ -504,7 +536,7 @@ def launcher():
     assert not dll.exists() and digest(config / 'flat_off' / dll.name) == meta['layer']
     mode('vr')
     assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
-    assert set((torso_edits + animation_edits + position_edits + hand_edits + viewer_edits).splitlines()) <= set(read(settings).splitlines())
+    assert set((torso_edits + animation_edits + position_edits + hand_edits + viewer_edits + focus_edits).splitlines()) <= set(read(settings).splitlines())
     assert 'comfort_body_alignment_pct=0' in read(settings)
     assert 'comfort_body_alignment_return_ms=0' in read(settings)
     assert 'comfort_direct_pelvis=0' in read(settings)
@@ -532,7 +564,7 @@ def launcher():
     assert digest(dll) == stock and digest(dll, 'md5') == meta['stock'].lower()
     assert not backup.exists()
     check_data()
-    print('Official download, stock install, Build 23, flat co-op, return to VR, Repair, reapply and restore passed.')
+    print('Official download, stock install, Build 24, flat co-op, return to VR, Repair, reapply and restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -542,7 +574,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 23')
-    exe, manifest = bundle / 'Build23.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 24')
+    exe, manifest = bundle / 'Build24.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

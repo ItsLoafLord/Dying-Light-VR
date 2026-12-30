@@ -102,7 +102,7 @@ int main()
         for (unsigned y=0; y<N; ++y)
             std::memcpy(result[y], static_cast<const char*>(m.pData)+y*m.RowPitch, sizeof(result[y]));
         ctx->Unmap(readback.Get(), 0);
-        for (const auto& row : result) for (auto pixel : row) CHECK(pixel.r==0 && pixel.a==255);
+        for (const auto& row : result) for (auto pixel : row) CHECK((c.stereo.enabled || pixel.r==0) && pixel.a==255);
     };
     draw();
     CHECK(result[32][4].b>=253 && result[32][32].b>=253 && result[32][5].b<=2);
@@ -182,5 +182,106 @@ int main()
     depth[32*N+4]=.025f;
     ctx->UpdateSubresource(zTex.Get(), 0, nullptr, depth.data(), N*sizeof(float), 0);
     draw(); sharp(); // no cross-silhouette taps
-    std::puts("Desktop WARP passed eye bounds, framing, turn, object, translation, stale input, center and near-field checks.");
+    // Move the sharp point to a peripheral cyan line, with a hard edge.
+    // The previous center must now streak. The image itself stays fixed.
+    depth.fill(.025f);
+    ctx->UpdateSubresource(zTex.Get(), 0, nullptr, depth.data(), N*sizeof(float), 0);
+    c.focus[0] = 4.5f/N;
+    c.focus[2] = .06f;
+    c.focus[3] = 0;
+    draw(); sharp();
+    CHECK(result[32][32].b>30 && result[32][32].b<120 && result[32][34].b>20);
+    CHECK(result[22][4].b<120); // the Y coordinate is in the framed picture
+    c.focus[1] = .5f - (10.f/N)*c.framing[1];
+    draw();
+    CHECK(result[22][4].b>=253 && result[32][4].b<120);
+    c.focus[2] = 0;
+    draw();
+    CHECK(result[22][4].b<120); // no protected radius, including at the focal point
+
+    // A real pair of asymmetric projections. Center rays at infinity
+    // land on columns 38 and 26. For a 52 cm plane the baseline places
+    // the same feature two more pixels outwards in each eye.
+    constexpr float outer=1.f+12.f/N, inner=1.f-12.f/N;
+    constexpr float fov[2][4]={{outer,inner,1,1},{inner,outer,1,1}};
+    dlvr::viewer_motion::Projection cameras[2];
+    for (int i=0;i<2;++i) {
+        const float vp[16]={1,0,i ? -12.f/N : 12.f/N,i ? -.032f : .032f,
+                           0,1,0,0, 0,0,0,.05f, 0,0,1,0};
+        CHECK(dlvr::viewer_motion::Identify(cameras[i],vp,N,N,fov));
+    }
+    c = {};
+    CHECK(BuildStereo(c.stereo,cameras[0],cameras[1],fov));
+    c.frame.ray[0][0]=.5f/outer;
+    c.frame.ray[0][2]=c.frame.ray[1][2]=.5f;
+    c.frame.ray[1][1]=-.5f;
+    c.frame.ray[2][2]=1;
+    c.framing[0]=c.framing[1]=c.framing[2]=1;
+    c.inset[0]=c.inset[1]=.5f/N;
+    c.atlas[0]=c.atlas[2]=c.leftAtlas[2]=.5f;
+    c.atlas[3]=c.leftAtlas[3]=1;
+    c.geometry[0]=c.geometry[1]=c.leftGeometry[0]=c.leftGeometry[1]=N;
+    c.motion[2]=.05f;
+    for (unsigned i=0;i<pixels.size();++i) {
+        const unsigned x=i%(2*N);
+        pixels[i]=x<N ? Pixel{255,0,static_cast<unsigned char>(x==40 ? 255 : 0),255} :
+                        Pixel{0,255,static_cast<unsigned char>(x==N+24 ? 255 : 0),255};
+    }
+    ctx->UpdateSubresource(atlas.Get(),0,nullptr,pixels.data(),2*N*sizeof(Pixel),0);
+    std::array<float,N*N> leftZ{};
+    leftZ.fill(.05f/.52f);
+    depth = leftZ;
+    ctx->UpdateSubresource(zTex.Get(),0,nullptr,depth.data(),N*sizeof(float),0);
+    ComPtr<ID3D11Texture2D> lTex;
+    ComPtr<ID3D11ShaderResourceView> lSrv;
+    init={leftZ.data(),N*sizeof(float),0};
+    DX(dev->CreateTexture2D(&tex,&init,&lTex));
+    DX(dev->CreateShaderResourceView(lTex.Get(),nullptr,&lSrv));
+    ctx->PSSetShaderResources(4,1,lSrv.GetAddressOf());
+    draw();
+    for (const auto& row : result) {
+        CHECK(row[0].r==255 && row[0].g==0 && row[64].r==0 && row[64].g==255);
+        for (unsigned x=0;x<N;++x) CHECK(x==32 ? row[x].b>=252 : row[x].b<=3);
+    }
+    // Left eye sees a nearby foreground surface absent from the right.
+    depth.fill(.005f);
+    ctx->UpdateSubresource(zTex.Get(),0,nullptr,depth.data(),N*sizeof(float),0);
+    draw();
+    CHECK(result[32][32].r==255 && result[32][32].g==0 && result[32][32].b>=252);
+    // A displaced hit that lands behind a different surface cannot be
+    // projected back consistently. Choose the valid opposite ray.
+    for (unsigned y=0;y<N;++y) leftZ[y*N+40]=.005f;
+    ctx->UpdateSubresource(lTex.Get(),0,nullptr,leftZ.data(),N*sizeof(float),0);
+    draw();
+    CHECK(result[32][32].g==255 && result[32][32].r==0);
+    // Distant, matching depths feather only within the transition.
+    leftZ=depth;
+    ctx->UpdateSubresource(lTex.Get(),0,nullptr,leftZ.data(),N*sizeof(float),0);
+    draw();
+    bool feathered=false;
+    for (const auto& pixel : result[32]) if (pixel.r>15 && pixel.g>15) feathered=true;
+    CHECK(feathered && result[32][32].g==255 && result[32][32].r==0);
+
+    // Right RT3 is stationary. Only the left eye's peripheral line moves.
+    object.fill(0);
+    ctx->UpdateSubresource(velTex.Get(),0,nullptr,object.data(),N*sizeof(unsigned),0);
+    object.fill(0x00002c00u);
+    tex.Format=DXGI_FORMAT_R16G16_FLOAT;
+    init={object.data(),N*sizeof(unsigned),0};
+    ComPtr<ID3D11Texture2D> lvTex;
+    ComPtr<ID3D11ShaderResourceView> lvSrv;
+    DX(dev->CreateTexture2D(&tex,&init,&lvTex));
+    DX(dev->CreateShaderResourceView(lvTex.Get(),nullptr,&lvSrv));
+    ctx->PSSetShaderResources(3,1,lvSrv.GetAddressOf());
+    for (unsigned i=0;i<pixels.size();++i) {
+        const unsigned x=i%(2*N);
+        pixels[i].b=(x==10 || x==N+54) ? 255 : 0;
+    }
+    ctx->UpdateSubresource(atlas.Get(),0,nullptr,pixels.data(),2*N*sizeof(Pixel),0);
+    c.motion[1]=c.motion[3]=1;
+    c.focus[2]=c.focus[3]=0;
+    draw();
+    CHECK(result[32][4].b<130 && result[32][6].b>15);
+    CHECK(result[32][60].b>190 && result[32][58].b==0);
+    std::puts("Desktop WARP passed stereo coverage, near and disocclusion, per-eye motion, focal point, bars and mono fallback.");
 }

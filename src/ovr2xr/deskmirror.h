@@ -1,13 +1,8 @@
 #pragma once
-// DESKTOP MIRROR, ONE EYE (Jay 2026-11-14: "The desktop window should show what the headset sees"; "1. Single eye. 2. Start without,
-// include later. 3. 60FPS cap for the window ONLY is fine, but if it affects the refresh rate in HEADSET, then we'll have it set to the
-// same AS the headset"). Trace docs/traces/20261114_1030_desktop_mirror_single_eye.md.
-//
-// The engine copies the mirror texture into its desktop back buffer after every VR submit and presents it (rd3d11 opcode 0x30, INV-379),
-// so the mirror texture IS the window's picture, stretched to the window by DXGI. This fills it with the RIGHT view's finished image (the
-// image and rectangle the headset is given for view 1), cropped to the window's shape, through the overlay's ImGui DX11 backend.
-// The headset's own add-ons (wrist HUD, HUD layer, grapple, calibration quads) are compositor layers and are NOT in it (Jay: later).
-//
+// Desktop-only view rendered into the game's existing mirror texture.
+// Gameplay can reproject the two source views into one centered picture.
+// The menu and plain mirror retain their original single-eye crop.
+
 // Setting `mirror` (Desktop Camera): on = live, at most kLivePerSec per second. Off = only the overlay's backdrop (every 8th submit while the
 // mod menu is open, the rule ovr2xr.cpp has always had). Render thread only (ovr_SubmitFrame).
 #include <d3d11.h>
@@ -16,14 +11,14 @@
 namespace dlvr {
 namespace deskmirror {
 
-// Which headset view the window shows: 1 = the RIGHT eye (OpenXR PRIMARY_STEREO view 1; Jay 2026-11-16: "change the desktop mirror to
-// the right eye instead"; trace docs/traces/20261116_1925_desktop_mirror_right_eye.md). The submit loop still draws in view 0's pass
-// (before any chain is released) but takes this view's chain, rectangle and game eye; DrawPanel takes this view's half of the panel.
+// Menu backdrop and panel must use the same eye.
 constexpr int kMirrorView = 1;
 
 // Last successfully drawn gameplay FOV in degrees. The settings menu
 // suspends stabilization, so keep the value until gameplay draws again.
 float EffectiveHFov();
+const char* LastSource();
+bool LastAimFocus();
 
 // The existing VR replay and submit callbacks run on the D3D11 render
 // thread. Observe their data without changing any bootstrap decisions.
@@ -41,7 +36,8 @@ int Due(bool live, bool backdropDue);
 // compositor reads the image with (the swapchain's declared format). `why` = Due()'s answer. True = the mirror now holds this frame.
 // A null orientation selects the original crop for menus and unavailable poses.
 bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown, DXGI_FORMAT eyeFmt,
-          const int rect[4], int eye, int why, const desktop21::Quat* orientation, bool held);
+          const int rect[4], int eye, int why, const desktop21::Quat* orientation, bool held,
+          const int* leftRect, float eyeX);
 
 // THE MENU PANEL IN THE WINDOW (Jay 2026-11-14: "just seeing it is enough for now"; trace 20261114_1125). ovr2xr.cpp calls SetFresh
 // once per submit, right before uipanel::Render: the mirror texture when Draw refreshed it THIS submit, else nullptr. uipanel's

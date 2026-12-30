@@ -114,7 +114,7 @@ def compile_tests():
     if not match:
         raise RuntimeError('Could not read the test list in .github/workflows/physical-turning.yml.')
     tests = match[1].split()
-    for suite in ('viewer_motion', 'viewer_pair'):
+    for suite in ('viewer_motion', 'viewer_pair', 'viewer_stereo'):
         if suite not in tests:
             tests.append(suite)
     for name in tests:

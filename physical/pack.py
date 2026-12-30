@@ -57,21 +57,33 @@ motion = [
     ('comfort_eye_forward_mm', 'int', 15, 0, 40, 'Eye forward (mm)',
      "Move the view horizontally ahead of your torso with Grounded camera active. Reduce near walls. Zero restores the Build 20 eye position."),
     ('comfort_desktop_viewer', 'bool', 1, 0, 1, 'Stabilized desktop viewer',
-     "Smooth and frame the right eye in the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+     "Smooth and frame the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+    ('comfort_desktop_mode', 'int', 0, 0, 3, 'Desktop camera source',
+     "Dual eye combines both views using depth. Missing pairs use a narrower centered view. Wide modes can shift toward the selected eye. Single eye keeps the right view centered."),
     ('comfort_desktop_smooth_pct', 'int', 50, 0, 100, 'Desktop smoothing (%)',
      "Soften quick head rotations on the monitor. Higher values follow more slowly. Zero follows your head directly."),
-    ('comfort_desktop_fov_deg', 'int', 90, 50, 120, 'Desktop horizontal FOV (degrees)',
-     "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
+    ('comfort_desktop_fov_deg', 'int', 100, 50, 120, 'Desktop horizontal FOV (degrees)',
+     "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered image."),
     ('comfort_desktop_blur_pct', 'int', 0, 0, 100, 'Desktop turn blur (%)',
-     "Blur the edges of the desktop picture during turns. The center stays clear. Zero disables turn blur."),
+     "Blur the edges of the desktop picture during turns. Blur focus controls the clear area. Zero disables turn blur."),
     ('comfort_desktop_run_pct', 'int', 55, 0, 100, 'Desktop running blur (%)',
-     "Use depth and camera travel to blur passing scenery as you move. Requires a matched stereo depth and motion frame. Zero disables running blur."),
+     "Use depth and camera travel to blur passing scenery as you move. Requires recent depth and camera data. Zero disables running blur."),
     ('comfort_desktop_object_pct', 'int', 35, 0, 100, 'Desktop object blur (%)',
      "Use the motion vectors supplied to the upscaler for moving objects. Zero disables object blur. Both vector effects pause during alternate-eye rendering."),
     ('comfort_desktop_horizon', 'bool', 0, 0, 1, 'Level desktop horizon',
      "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
     ('comfort_desktop_wide', 'bool', 1, 0, 1, 'Desktop 16:9 framing',
      "Fit a widescreen picture inside the existing game window. Adds black bars as needed. Off fills the window."),
+    ('comfort_desktop_focus_aim', 'bool', 1, 0, 1, 'Follow aim point',
+     "Keep the active 3D gun, bow or grapple target sharp. Uses Focus X and Y when off or when the target is unavailable."),
+    ('comfort_desktop_focus_x_pct', 'int', 50, 0, 100, 'Focus X (%)',
+     "Horizontal focus from the left edge of the active picture. 50 is centered."),
+    ('comfort_desktop_focus_y_pct', 'int', 50, 0, 100, 'Focus Y (%)',
+     "Vertical focus from the top of the active picture. 50 is centered."),
+    ('comfort_desktop_focus_radius_pct', 'float', 7.5, 0, 50, 'Clear radius (%)',
+     "Keep this radius around the focus sharp for turn, running and object blur. Measured as a percentage of picture height."),
+    ('comfort_desktop_focus_fade_pct', 'float', 34.5, 0, 100, 'Fade width (%)',
+     "Distance from the clear radius to full blur as a percentage of picture height. Zero gives a hard edge."),
     ('comfort_body_lock', 'bool', 1, 0, 1, 'Body Lock',
      "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
     ('comfort_body_lock_lean_cm', 'int', 0, 0, 25, 'Body Lock lean limit (cm)',
@@ -187,6 +199,8 @@ for setting, kind, default, lo, hi, label, help_text in motion:
                      default=str(default), tab='comfort', section='main', lo=lo, hi=hi,
                      items=['Off', 'On'] if kind == 'bool' else [],
                      restart=False, locked=False, settled=False))
+    if setting == 'comfort_desktop_mode':
+        rows[-1]['items'] = ['Dual eye (centered)', 'Right eye (wide)', 'Left eye (wide)', 'Single eye (centered)']
     if setting == 'comfort_body_lock_lean_cm':
         rows[-1]['show_if'] = {'comfort_body_lock': 1}
 # The stock 1.2.7 launcher draws only known sections. Flatten the headset's
@@ -198,7 +212,7 @@ room.update(show_if={'comfort_body_lock': 0},
             help='Real steps move your character. With this off, your view eases back to center during stick movement. Body Lock also stops that pull.')
 by_key['roomscale_enable'] = room
 mirror, = [r for r in doc['settings'] if r['key'] == 'mirror']
-mirror.update(tab='comfort', section='main', help='Show the right eye in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop.')
+mirror.update(tab='comfort', section='main', help='Show the desktop camera in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop.')
 by_key['mirror'] = mirror
 rows = [by_key.pop('overlay_advanced')]
 groups = Path('src/ovr2xr/comfort_groups.h').read_text(encoding='utf-8')
@@ -221,20 +235,51 @@ for r in doc['settings']:
         r['help'] = 'Swap the movement stick and face buttons. Turn physically with either hand layout.'
     rows.append(r)
 doc['settings'] = rows
-# Keep an exact identity template for locally linked Builds 21 Vectors and
-# 22. Their schemas differ only by DLL identity. Calculate before HUD edits.
-doc['dll_md5'] = '0' * 32
-legacy_bytes = json.dumps(doc, ensure_ascii=False).encode('utf-8')
-legacy_schema = hashlib.sha256(legacy_bytes).hexdigest()
-Path('build/legacy-schema.json').write_bytes(legacy_bytes)  # regression fixture only
+# Local builds have unique DLL hashes. Recreate the exact launcher schema
+# for Builds 21 Vectors / 22 and for 23, including historical help strings,
+# so the installer can check the whole file with only dll_md5 normalized.
+legacy_help = {
+    'comfort_desktop_viewer':
+        "Smooth and frame the right eye in the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view.",
+    'comfort_desktop_fov_deg':
+        "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye.",
+    'comfort_desktop_blur_pct':
+        "Blur the edges of the desktop picture during turns. The center stays clear. Zero disables turn blur.",
+    'comfort_desktop_run_pct':
+        "Use depth and camera travel to blur passing scenery as you move. Requires a matched stereo depth and motion frame. Zero disables running blur.",
+    'mirror':
+        "Show the right eye in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop.",
+}
+
+
+def legacy_template(path):
+    old = []
+    for row in rows:
+        key = row['key']
+        if key == 'comfort_desktop_mode' or key.startswith('comfort_desktop_focus_'):
+            continue
+        row = row.copy()
+        if key in legacy_help:
+            row['help'] = legacy_help[key]
+        if key == 'comfort_desktop_fov_deg':
+            row['default'] = '90'
+        old.append(row)
+    template = dict(doc, settings=old, dll_md5='0' * 32)
+    data = json.dumps(template, ensure_ascii=False).encode('utf-8')
+    Path(path).write_bytes(data)  # regression fixture only
+    return hashlib.sha256(data).hexdigest()
+
+
+legacy_schema = legacy_template('build/legacy-schema.json')
 hud, = [r for r in rows if r['key'] == 'ui_hud_follow_deg']
 hud.update(lo=1, hi=120, default='1', tab='hud', section='hud_panel',
            help='Turn 1 to 120 degrees to start HUD follow. The glide time still applies. Body turning is separate.')
 mirror['label'] = 'Desktop mirror'
+legacy_schema23 = legacy_template('build/legacy-schema23.json')
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build23.exe', out)
+shutil.copy2('Build24.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 fork = launcher / 'DyingLightVR_Physical.exe'
@@ -248,8 +293,9 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = os.environ.get('DLVR_SOURCE_REVISION') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='23', upstream=pins, physical=hashlib.sha256(fork.read_bytes()).hexdigest(),
-                legacySchema=legacy_schema,
+manifest = dict(build='24', upstream=pins, physical=hashlib.sha256(fork.read_bytes()).hexdigest(),
+                legacySchema=legacy_schema, legacySchema23=legacy_schema23,
+                build23='1728912ffa8d20de61d2fd5530ca86c4afbdf3843b083036c9785b2e28d4154a',
                 build22='43c366a57fa3ad956df2ec132e27cd9c07a111c70c351a32f871e424f781d278',
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',

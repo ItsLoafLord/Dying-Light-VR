@@ -123,6 +123,14 @@ static void no_burst_after_pause()
 
 int main()
 {
+    const RectI l{0,0,2496,2688}, r{2496,0,2496,2688};
+    CHECK(StereoRects(l,r,4992,2688));
+    CHECK(!StereoRects(l,l,4992,2688));
+    CHECK(!StereoRects(l,r,4991,2688));
+    CHECK(!StereoRects(l,r,4992,2687));
+    CHECK(!StereoRects(l,{2495,0,2496,2688},4992,2688));
+    CHECK(!StereoRects(l,{2496,0,2495,2688},4992,2688));
+    CHECK(!StereoRects({-1,0,2496,2688},r,4992,2688));
     quest3_left_eye_16x9();
     right_half_stays_right();
     narrow_window_cuts_width();

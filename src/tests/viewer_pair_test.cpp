@@ -1,6 +1,7 @@
 #include "viewer_pair.h"
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include <cstdio>
 
 int main()
@@ -25,6 +26,35 @@ int main()
     p.Composite(&a);
     assert(p.Scene(0) && p.Ready());
     assert(!p.Scene(0) && !p.Ready());
+    // Scene identity alone cannot authorize a stale second-eye depth map.
+    for (int first : {0,1}) {
+        const int second = 1-first;
+        p = {};
+        p.Composite(&a);
+        assert(p.Scene(first) && p.Copied(first,1452,1562));
+        assert(!p.Complete(first,false) && !p.Complete(first,true));
+        assert(p.Scene(second) && p.Complete(first,false));
+        assert(!p.Complete(second,false) && !p.Complete(first,true));
+        assert(p.Copied(second,1452,1562) && p.Complete(1,true));
+        assert(!p.Complete(-1,true) && !p.Complete(2,true));
+        assert(!p.Copied(second,1452,1562) && !p.Complete(1,true));
+        p = {};
+        assert(p.Scene(first) && p.Copied(first,1452,1562));
+        assert(p.Scene(second) && !p.Copied(second,1452,1561));
+        p.Composite(&a);
+        assert(!p.Complete(first,false) && !p.Complete(1,true));
+        p = {};
+        assert(!p.Copied(first,1,1)); // no matching tonemap scene
+        p = {};
+        assert(p.Scene(first) && !p.Copied(first,0,1562));
+        p = {};
+        assert(p.Scene(first) && p.Copied(first,1452,1562));
+        assert(p.Scene(second) && p.Copied(second,1452,1562));
+        assert(!p.Complete(1,true));
+        p.Composite(&a);
+        p.Composite(&b);
+        assert(!p.Complete(1,true));
+    }
     History h;
     assert(!h.Advance(1.,1452,1562,1,true));
     assert(std::abs(h.Advance(1.01,1452,1562,1,true)-.01f)<1.e-6f);

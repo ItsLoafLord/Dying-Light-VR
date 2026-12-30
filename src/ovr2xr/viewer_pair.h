@@ -7,6 +7,8 @@ namespace dlvr::viewer_motion {
 struct Pair {
     const void* target = nullptr;
     unsigned eyes = 0;
+    unsigned copied = 0;
+    unsigned width = 0, height = 0;
     bool rejected = false;
     void Composite(const void* texture)
     {
@@ -18,6 +20,27 @@ struct Pair {
         if (eye < 0 || eye > 1 || (eyes & (1u << eye))) { rejected = true; return false; }
         eyes |= 1u << eye;
         return !rejected;
+    }
+    // Pair the *newly copied* textures, independent of which cached SRVs
+    // still exist from earlier submissions. A partial resolution change
+    // drops one frame rather than mixing differently shaped depth maps.
+    bool Copied(int eye, unsigned w, unsigned h)
+    {
+        if (rejected || eye < 0 || eye > 1 || !(eyes & (1u << eye)) ||
+            (copied & (1u << eye)) || !w || !h ||
+            (copied && (w != width || h != height))) {
+            rejected = true;
+            return false;
+        }
+        copied |= 1u << eye;
+        width = w;
+        height = h;
+        return true;
+    }
+    bool Complete(int primary, bool stereo) const
+    {
+        if (!Ready() || primary < 0 || primary > 1) { return false; }
+        return copied == (stereo ? 3u : 1u << primary);
     }
     bool Ready() const { return !rejected && eyes == 3 && target; }
 };

@@ -61,8 +61,9 @@ double field(const Frame& f, double l, double r, double u, double d, bool horizo
 void framing()
 {
     Settings cfg{};
-    CHECK(cfg.enabled && cfg.smoothPct == 50 && cfg.fovDeg == 90 &&
+    CHECK(cfg.enabled && cfg.smoothPct == 50 && cfg.fovDeg == 100 && cfg.mode == 0 &&
           cfg.blurPct == 0 && !cfg.horizon && cfg.wide);
+    cfg.fovDeg=90;
     cfg.smoothPct=0;
     Viewer viewer;
     Frame f;
@@ -108,6 +109,7 @@ void desktop23()
     Viewer viewer;
     Frame f;
     constexpr float l=.8419f,r=1.3810f,u=.9657f,d=1.4281f;
+    cfg.mode=1; // Build 23 wide right
     CHECK(viewer.EffectiveHFov()==0);
     for (int i=50;i<=120;++i) {
         cfg.fovDeg=i;
@@ -130,10 +132,59 @@ void desktop23()
     CHECK(viewer.EffectiveHFov()>93 && viewer.EffectiveHFov()<95);
 }
 
+void desktop24()
+{
+    Settings cfg{};
+    CHECK(cfg.followAim && cfg.PrimaryEye()==1 && cfg.Centered());
+    float focus[4]{};
+    cfg.ManualFocus(focus);
+    CHECK(closeTo(focus[0],.5) && closeTo(focus[1],.5) &&
+          closeTo(focus[2],.075) && closeTo(focus[3],.345));
+    Viewer viewer;
+    Frame f;
+    constexpr float l=.8419f,r=1.3810f,u=.9657f,d=1.4281f,wide=16.f/9.f;
+    const float gun[]={1,0,-2}, high[]={0,.5f,-2}, behind[]={0,0,1}, off[]={-8,0,-1};
+    const float bad[]={std::numeric_limits<float>::quiet_NaN(),0,-2};
+    CHECK(!viewer.ProjectAim(gun,focus));
+    CHECK(viewer.Update(f,cfg,identity,1.,r,r,u,d,wide));
+    CHECK(closeTo(viewer.EffectiveHFov(),100) && closeTo(project(f,0,0).u,.5));
+    checkCover(f);
+    CHECK(viewer.ProjectAim(gun,focus) && closeTo(focus[0],.5+.25/std::tan(50*deg)) && closeTo(focus[1],.5));
+    CHECK(viewer.ProjectAim(high,focus) && closeTo(focus[0],.5) && closeTo(focus[1],.5-.125*wide/std::tan(50*deg)));
+    CHECK(viewer.ProjectAim(high,focus,.032f) && focus[0]<.5f);
+    cfg.focusXPct=35; cfg.focusYPct=65; cfg.focusRadiusPct=0; cfg.focusFadePct=0;
+    cfg.ManualFocus(focus);
+    CHECK(!viewer.ProjectAim(behind,focus) && !viewer.ProjectAim(off,focus) && !viewer.ProjectAim(bad,focus));
+    CHECK(closeTo(focus[0],.35) && closeTo(focus[1],.65) && focus[2]==0 && focus[3]==0);
+    // The new frame's forward target follows the actual rotation lag.
+    CHECK(viewer.Update(f,cfg,axis(0,1,0,4),1.01,r,r,u,d,wide));
+    const float forward[]={0,0,-1};
+    CHECK(viewer.ProjectAim(forward,focus) && focus[0]<.5f);
+    CHECK(closeTo(project(f,focus[0]*2-1,1-focus[1]*2).u,.5));
+    // A missed pair must not apply a yaw offset or carry over a blur vector.
+    CHECK(viewer.Update(f,cfg,identity,1.02,l,r,u,d,wide));
+    CHECK(!viewer.Continuous() && closeTo(project(f,0,0).u,l/(l+r)));
+    CHECK(viewer.EffectiveHFov()>76 && viewer.EffectiveHFov()<77);
+    checkCover(f);
+    cfg.mode=3;
+    CHECK(viewer.Update(f,cfg,identity,1.03,l,r,u,d,wide) && !viewer.Continuous());
+    CHECK(closeTo(project(f,0,0).u,l/(l+r)) && cfg.PrimaryEye()==1);
+    cfg.mode=2;
+    CHECK(viewer.Update(f,cfg,identity,1.04,r,l,u,d,wide));
+    CHECK(project(f,0,0).u<r/(l+r) && cfg.PrimaryEye()==0);
+    cfg.mode=0;
+    cfg.fovDeg=120;
+    CHECK(viewer.Update(f,cfg,identity,1.05,r,r,u,d,wide));
+    CHECK(viewer.EffectiveHFov()>104 && viewer.EffectiveHFov()<105);
+    checkCover(f);
+    std::printf("Desktop 24 Quest 3 centered limit %.2f degrees with 50%% smoothing.\n",viewer.EffectiveHFov());
+}
+
 void motion()
 {
     Viewer viewer;
     Settings cfg{};
+    cfg.fovDeg=90; // preserve the original five-degree pan margin
     cfg.blurPct=50;
     Frame f;
     const auto step=[&](double t, Quat q) {
@@ -186,6 +237,7 @@ void roll()
     Settings cfg{};
     cfg.smoothPct=0;
     cfg.horizon=true;
+    cfg.fovDeg=90;
     Frame f;
     CHECK(viewer.Update(f,cfg,axis(0,0,1,10),.1,1.5f,1.5f,1.5f,1.5f,1.f));
     const UV right=project(f,1,0);
@@ -244,9 +296,10 @@ int main()
 {
     framing();
     desktop23();
+    desktop24();
     motion();
     roll();
     invalid();
     sweep();
-    std::puts("Desktop 23 mirror framing, asymmetric FOV, bounded pans, level horizon, shutter, resets and coverage passed.");
+    std::puts("Desktop 24 aim projection, mirror framing, asymmetric FOV, bounded pans, level horizon, shutter, resets and coverage passed.");
 }

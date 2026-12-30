@@ -24,9 +24,9 @@ int main(int argc, char** argv)
     std::set<std::string> seen;
     size_t rowIndex = 1; // The advanced toggle precedes the first section.
     size_t sectionIndex = 0;
-    const size_t expected[] = {6, 5, 5, 9, 5, 11, 8, 3, 8, 6, 2};
+    const size_t expected[] = {6, 5, 5, 10, 5, 5, 11, 8, 3, 8, 6, 2};
     for (const auto& section : dlvr::comfortui::sections) {
-        CHECK(section.title && *section.title && sectionIndex < 11);
+        CHECK(section.title && *section.title && sectionIndex < std::size(expected));
         size_t count = 0;
         for (const char* key : section.keys) {
             if (!key) break;
@@ -41,8 +41,8 @@ int main(int argc, char** argv)
         CHECK(count == expected[sectionIndex]);
         ++sectionIndex;
     }
-    CHECK(sectionIndex == 11 && seen.size() == 68 && seen.count("mirror") == 1);
-    int framing = 0, stabilization = 0, blur = 0;
+    CHECK(sectionIndex == std::size(expected) && seen.size() == 74 && seen.count("mirror") == 1);
+    int framing = 0, stabilization = 0, blur = 0, focus = 0;
     for (const auto& row : rows) {
         const auto group = CameraGroup(row);
         const bool camera = row.key == "mirror" || row.key.rfind("comfort_desktop_", 0) == 0;
@@ -51,8 +51,26 @@ int main(int argc, char** argv)
         if (group == CameraSection::Framing) ++framing;
         if (group == CameraSection::Stabilization) ++stabilization;
         if (group == CameraSection::Blur) ++blur;
+        if (group == CameraSection::Focus) ++focus;
     }
-    CHECK(framing == 4 && stabilization == 2 && blur == 3);
+    CHECK(framing == 5 && stabilization == 2 && blur == 3 && focus == 5);
+    const auto* mode = FindRow(rows, "comfort_desktop_mode");
+    const auto* fov = FindRow(rows, "comfort_desktop_fov_deg");
+    const auto* radius = FindRow(rows, "comfort_desktop_focus_radius_pct");
+    const auto* fade = FindRow(rows, "comfort_desktop_focus_fade_pct");
+    CHECK(mode && CameraGroup(*mode) == CameraSection::Framing);
+    const std::vector<std::string> names = {"Dual eye (centered)", "Right eye (wide)", "Left eye (wide)", "Single eye (centered)"};
+    CHECK(mode->items == names && CurrentValue(*mode, "") == "0" && fov && CurrentValue(*fov, "") == "100");
+    CHECK(radius && fade && CameraGroup(*radius) == CameraSection::Focus && CameraGroup(*fade) == CameraSection::Focus);
+    CHECK(CurrentValue(*radius, "") == "7.5" && CurrentValue(*fade, "") == "34.5");
+    CHECK(radius->type == "float" && radius->lo == 0 && radius->hi == 50 && radius->items.empty());
+    CHECK(fade->type == "float" && fade->lo == 0 && fade->hi == 100 && fade->items.empty());
+    auto cameraEdits = ApplyEdits("", rows, {{radius->key,"12.25"}, {fade->key,"0"}, {fov->key,"87"}});
+    for (const char* value : {"0", "1", "2", "3", "0"}) {
+        cameraEdits = ApplyEdits(cameraEdits, rows, {{mode->key,value}, {"comfort_desktop_focus_aim","0"}});
+        CHECK(CurrentValue(*mode, cameraEdits) == value && CurrentValue(*fov, cameraEdits) == "87");
+        CHECK(CurrentValue(*radius, cameraEdits) == "12.25" && CurrentValue(*fade, cameraEdits) == "0");
+    }
     const auto* hud = FindRow(rows, "ui_hud_follow_deg");
     CHECK(hud && hud->tab == "hud" && hud->section == "hud_panel" && hud->lo == 1 && hud->hi == 120);
     CHECK(CurrentValue(*hud, "") == "1");
@@ -62,7 +80,7 @@ int main(int argc, char** argv)
     }
     CHECK(CurrentValue(*hud, ApplyEdits("", rows, {{hud->key,"0"}})) == "1");
     CHECK(CurrentValue(*hud, ApplyEdits("", rows, {{hud->key,"121"}})) == "120");
-    std::cout << "Checked 68 menu keys, 9 Desktop Camera controls and HUD follow from 1 to 120 degrees.\n";
+    std::cout << "Checked 74 menu keys, 15 Desktop Camera controls and HUD follow from 1 to 120 degrees.\n";
     const auto* lean = FindRow(rows, "comfort_body_lock_lean_cm");
     const auto* room = FindRow(rows, "roomscale_enable");
     CHECK(lean && room && lean->tab == "comfort" && lean->section == "main");
@@ -75,7 +93,10 @@ int main(int argc, char** argv)
     for (const char* key : {"comfort_eye_forward_mm", "comfort_desktop_viewer", "comfort_desktop_smooth_pct",
                             "comfort_desktop_fov_deg", "comfort_desktop_blur_pct", "comfort_desktop_run_pct",
                             "comfort_desktop_object_pct", "comfort_desktop_horizon",
-                            "comfort_desktop_wide", "comfort_free_reach_cm", "comfort_climb_reach_cm",
+                            "comfort_desktop_wide", "comfort_desktop_mode", "comfort_desktop_focus_aim",
+                            "comfort_desktop_focus_x_pct", "comfort_desktop_focus_y_pct",
+                            "comfort_desktop_focus_radius_pct", "comfort_desktop_focus_fade_pct",
+                            "comfort_free_reach_cm", "comfort_climb_reach_cm",
                             "comfort_holster_entry_pct", "comfort_holster_dwell_ms"}) {
         const auto* row = FindRow(rows, key);
         CHECK(row && Visible(*row, cfg, rows));
@@ -111,7 +132,11 @@ int main(int argc, char** argv)
         {"comfort_eye_forward_mm","15",40,0},
         {"comfort_desktop_viewer","1",1,0},
         {"comfort_desktop_smooth_pct","50",100,0},
-        {"comfort_desktop_fov_deg","90",120,50},
+        {"comfort_desktop_mode","0",3,0},
+        {"comfort_desktop_fov_deg","100",120,50},
+        {"comfort_desktop_focus_aim","1",1,0},
+        {"comfort_desktop_focus_x_pct","50",100,0},
+        {"comfort_desktop_focus_y_pct","50",100,0},
         {"comfort_desktop_blur_pct","0",100,0},
         {"comfort_desktop_run_pct","55",100,0},
         {"comfort_desktop_object_pct","35",100,0},
@@ -272,5 +297,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 23 menu, eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 24 menu, dual eye, blur focus, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

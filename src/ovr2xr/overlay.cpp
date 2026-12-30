@@ -1735,7 +1735,10 @@ void DrawOneSetting(const Setting& st, int index)
     } else {
         float* v = static_cast<float*>(st.value);
         RowSliderF(name, hidden, v, st.lo, st.hi, "%.2f", st.help, st.restart);
-        ArrowStepFocusedSlider(v, st.lo, st.hi, strcmp(st.key, "ui_hud_follow_deg") == 0 ? 1.0f : (st.hi - st.lo) * 0.01f);
+        const bool blurDistance = strcmp(st.key, "comfort_desktop_focus_radius_pct") == 0 ||
+                                  strcmp(st.key, "comfort_desktop_focus_fade_pct") == 0;
+        ArrowStepFocusedSlider(v, st.lo, st.hi, strcmp(st.key, "ui_hud_follow_deg") == 0 ? 1.0f :
+                               (blurDistance ? .5f : (st.hi - st.lo) * .01f));
     }
     if (held) {
         ImGui::EndDisabled();
@@ -2560,7 +2563,7 @@ struct ComfortLayout {
                 }
             }
         }
-        LOG("overlay: [MENU23] mapped %d settings, %d on Desktop Camera", mapped, static_cast<int>(desktop.size()));
+        LOG("overlay: [MENU24] mapped %d settings, %d on Desktop Camera", mapped, static_cast<int>(desktop.size()));
     }
 };
 
@@ -2589,13 +2592,16 @@ void DrawDesktopTab()
     if (!desktop21::tuning.enabled) {
         ImGui::TextWrapped("Turn on the stabilized viewer to use framing, smoothing and motion blur.");
     } else if (actual > 0.f) {
-        ImGui::TextWrapped("Last gameplay FOV %.1f degrees. The right eye limits the widest view.", static_cast<double>(actual));
+        ImGui::TextWrapped("Last gameplay view   %s   |   %.1f degrees   |   %s",
+                           deskmirror::LastSource(), static_cast<double>(actual),
+                           deskmirror::LastAimFocus() ? "Aim focus" : "Manual focus");
     } else {
         ImGui::TextWrapped("Enable both switches and return to gameplay to check the actual horizontal FOV.");
     }
     ImGui::PopFont();
     group("Stabilization", CameraSection::Stabilization);
     group("Motion blur", CameraSection::Blur);
+    group("Blur focus", CameraSection::Focus);
     SaveSettingsIfChanged();
 }
 
@@ -5468,7 +5474,7 @@ void MirrorOpaqueBlend(const ImDrawList*, const ImDrawCmd* cmd)
     if (auto* effect = static_cast<MirrorEffect*>(cmd->UserCallbackData)) {
         g.context->PSSetShader(effect->shader, nullptr, 0);
         g.context->PSSetConstantBuffers(0, 1, &effect->constants);
-        if (effect->inputs[0]) { g.context->PSSetShaderResources(1, 2, effect->inputs); }
+        g.context->PSSetShaderResources(1, 4, effect->inputs);
     }
 }
 // The menu panel's image is premultiplied (the bootstrap's lay-on blend): over the window's picture it is ONE / INV_SRC_ALPHA, the way
@@ -5522,18 +5528,16 @@ int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D
     // ImGui backs up the pixel shader and sampler but only uses a VS
     // constant buffer. Restore b0 and any extra vector SRVs after the image.
     ID3D11Buffer* previous = nullptr;
-    ID3D11ShaderResourceView* previousViews[2]{};
+    ID3D11ShaderResourceView* previousViews[4]{};
     if (effect) {
         g.context->PSGetConstantBuffers(0, 1, &previous);
-        if (effect->inputs[0]) { g.context->PSGetShaderResources(1, 2, previousViews); }
+        g.context->PSGetShaderResources(1, 4, previousViews);
     }
     g.context->OMSetRenderTargets(1, &rtv, nullptr);
     ImGui_ImplDX11_RenderDrawData(&dd);
     if (effect) {
-        if (effect->inputs[0]) {
-            g.context->PSSetShaderResources(1, 2, previousViews);
-            for (auto* saved : previousViews) { if (saved) { saved->Release(); } }
-        }
+        g.context->PSSetShaderResources(1, 4, previousViews);
+        for (auto* saved : previousViews) { if (saved) { saved->Release(); } }
         g.context->PSSetConstantBuffers(0, 1, &previous);
         if (previous) { previous->Release(); }
     }

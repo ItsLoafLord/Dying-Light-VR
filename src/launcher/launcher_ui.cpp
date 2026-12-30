@@ -11,7 +11,9 @@
 #include <shobjidl.h>
 #include <wincodec.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -373,16 +375,29 @@ void DrawTabs(App& a)
 
 // One setting row. A checkbox / dropdown saves at once; a slider saves when it is released (its value is held in
 // a.dragging meanwhile). Every save goes through LauncherApp::SaveSettings (game closed, ApplyEdits' clamps + rules).
-void SettingRow(App& a, const SchemaRow& r)
+void SettingRow(App& a, const SchemaRow& r, bool camera)
 {
     const std::string cur = CurrentValue(r, a.snap.ovr2xr);
     const std::string id = "##" + r.key;
     std::string next;
+    const float start = ImGui::GetCursorPosX();
+    const float available = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(DisplayName(r).c_str());
     if (!r.help.empty() && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", r.help.c_str()); }
-    ImGui::SameLine(S(380));
-    ImGui::SetNextItemWidth(S(360));
+    if (camera) {
+        // Table columns have their own origin. Allow longer labels to wrap
+        // onto a separate line without running into the source combo.
+        const float label = (std::max)(S(300), ImGui::GetItemRectSize().x + S(12));
+        if (available >= label + S(214)) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(start + label);
+        }
+        ImGui::SetNextItemWidth((std::min)(S(360), ImGui::GetContentRegionAvail().x));
+    } else {
+        ImGui::SameLine(S(380));
+        ImGui::SetNextItemWidth(S(360));
+    }
     if (r.type == "bool") {
         bool b = std::atoi(cur.c_str()) != 0;
         if (ImGui::Checkbox(id.c_str(), &b)) { next = b ? "1" : "0"; }
@@ -433,7 +448,7 @@ void SettingsSection(App& a, const char* tab, const char* section, CameraSection
         if (CameraGroup(r) != camera) { continue; }
         if (!Visible(r, a.snap.ovr2xr, a.snap.schema)) { continue; }
         ImGui::PushID(i);
-        SettingRow(a, r);
+        SettingRow(a, r, camera != CameraSection::Other);
         ImGui::PopID();
     }
 }
@@ -544,6 +559,54 @@ void DrawComfort(App& a)
     ImGui::EndDisabled();
 }
 
+// The launcher has no live aiming or window data. Show the configured
+// manual point in a 16:9 example, using picture height for both radii.
+void DrawFocusPreview(App& a)
+{
+    const auto value = [&](const char* key, float fallback) {
+        const auto* row = FindRow(a.snap.schema, key);
+        if (!row) { return fallback; }
+        const auto held = a.dragging.find(key);
+        const auto text = held == a.dragging.end() ? CurrentValue(*row, a.snap.ovr2xr) : held->second;
+        const double number = std::atof(text.c_str());
+        return std::isfinite(number) ? static_cast<float>(std::clamp(number, row->lo, row->hi)) : fallback;
+    };
+    const bool aim = value("comfort_desktop_focus_aim", 1.f) > 0.f;
+    Colored(kDim, aim ? "16:9 preview when no aim point is available" : "16:9 preview of your fixed focus point");
+    const float w = (std::min)(S(392), ImGui::GetContentRegionAvail().x);
+    if (w < S(32)) { return; }
+    const float h = w * 9.f / 16.f;
+    const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + w, p.y + h);
+    ImGui::Dummy(ImVec2(w, h));
+    if (!ImGui::IsItemVisible()) { return; }
+    const ImVec2 center(p.x + w * value("comfort_desktop_focus_x_pct", 50.f) * .01f,
+                        p.y + h * value("comfort_desktop_focus_y_pct", 50.f) * .01f);
+    const float inner = value("comfort_desktop_focus_radius_pct", 7.5f) * h * .01f;
+    const float fade = value("comfort_desktop_focus_fade_pct", 34.5f) * h * .01f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(p, q, true);
+    dl->AddRectFilled(p, q, kBarBg);
+    for (int i = 1; i < 8; ++i) {
+        const float x = p.x + w * static_cast<float>(i) / 8.f;
+        dl->AddLine(ImVec2(x, p.y), ImVec2(x, q.y), IM_COL32(130, 145, 171, 46));
+    }
+    for (int i = 1; i < 4; ++i) {
+        const float y = p.y + h * static_cast<float>(i) / 4.f;
+        dl->AddLine(ImVec2(p.x, y), ImVec2(q.x, y), IM_COL32(130, 145, 171, 46));
+    }
+    if (fade > 0.f) {
+        for (int i = 16; i > 0; --i) {
+            dl->AddCircleFilled(center, inner + fade * static_cast<float>(i) / 16.f, IM_COL32(244, 132, 62, 7));
+        }
+        dl->AddCircle(center, inner + fade, IM_COL32(241, 134, 76, 156));
+    }
+    dl->AddCircle(center, inner, ImGui::GetColorU32(kAccent), 0, S(2));
+    dl->AddCircleFilled(center, S(3), IM_COL32_WHITE);
+    dl->PopClipRect();
+    dl->AddRect(p, q, IM_COL32(130, 145, 171, 112));
+    Colored(kDim, "The inner ring stays sharp. Blur reaches full strength at the outer ring.");
+}
+
 void DrawDesktopCamera(App& a)
 {
     if (!SettingsReady(a)) { return; }
@@ -554,16 +617,29 @@ void DrawDesktopCamera(App& a)
     Colored(kDim, "These settings affect the game window only. Turn on Desktop mirror and Stabilized desktop viewer to use them.");
     ImGui::Spacing();
     ImGui::BeginDisabled(!CanWrite(a.snap.view) || a.busy);
-    Heading(a, "Framing");
-    SettingsSection(a, "comfort", "main", CameraSection::Framing);
-    ImGui::Spacing();
-    ImGui::Separator();
-    Heading(a, "Stabilization");
-    SettingsSection(a, "comfort", "main", CameraSection::Stabilization);
-    ImGui::Spacing();
-    ImGui::Separator();
-    Heading(a, "Motion blur");
-    SettingsSection(a, "comfort", "main", CameraSection::Blur);
+    const bool focus = FindRow(a.snap.schema, "comfort_desktop_focus_aim") != nullptr;
+    const int columns = focus && ImGui::GetContentRegionAvail().x >= S(1100) ? 2 : 1;
+    if (ImGui::BeginTable("desktop_sections", columns, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextColumn();
+        Heading(a, "Framing");
+        SettingsSection(a, "comfort", "main", CameraSection::Framing);
+        ImGui::Spacing();
+        ImGui::Separator();
+        Heading(a, "Stabilization");
+        SettingsSection(a, "comfort", "main", CameraSection::Stabilization);
+        ImGui::Spacing();
+        ImGui::Separator();
+        Heading(a, "Motion blur");
+        SettingsSection(a, "comfort", "main", CameraSection::Blur);
+        if (focus) {
+            ImGui::TableNextColumn();
+            Heading(a, "Blur focus");
+            SettingsSection(a, "comfort", "main", CameraSection::Focus);
+            ImGui::Spacing();
+            DrawFocusPreview(a);
+        }
+        ImGui::EndTable();
+    }
     ImGui::EndDisabled();
 }
 

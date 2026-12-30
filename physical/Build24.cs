@@ -39,7 +39,7 @@ internal sealed class BuildWindow : Form
     internal BuildWindow(Installer program)
     {
         installer = program;
-        Text = "Dying Light VR   /   Build 23";
+        Text = "Dying Light VR   /   Build 24";
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
@@ -53,15 +53,15 @@ internal sealed class BuildWindow : Form
 
         Section("First time on this PC", 16);
         Row("Set up 1.2.7", "Download and verify the official files, then open the launcher. Choose Install.", 49, Prepare);
-        Section("Already have 1.2.7 or Builds 01 to 22", 111);
-        comfortDefaults.Text = "Use Build 23 VR Comfort defaults";
+        Section("Already have 1.2.7 or Builds 01 to 23", 111);
+        comfortDefaults.Text = "Reset VR Comfort, HUD angle and Desktop Camera to Build 24 defaults";
         comfortDefaults.Bounds = new Rectangle(22, 140, 540, 26);
         actions.Controls.Add(comfortDefaults);
         actions.Controls.Add(new Label {
-            Text = "Reset comfort, HUD angle and desktop settings. Leave unchecked to keep your profile. The old 15 degree HUD limit moves to 1.",
+            Text = "Leave unchecked to keep edits. Desktop FOV moves from 90 to 100 degrees. The pre-23 HUD limit moves from 15 to 1.",
             Bounds = new Rectangle(42, 168, 527, 44)
         });
-        Row("Apply Build 23", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 212,
+        Row("Apply Build 24", "Close the game and launcher in VR mode. Select DyingLightGame.exe to apply the patch.", 212,
             delegate { Change(false); });
         Row("Open launcher", "Includes Desktop Camera, Launch in VR and Launch Flat. Skip Repair and Update.", 268,
             delegate { try { installer.OpenLauncher(); } catch (Exception ex) { ShowError(ex); } });
@@ -72,7 +72,7 @@ internal sealed class BuildWindow : Form
         status.Padding = new Padding(22, 5, 22, 5);
         status.TextAlign = ContentAlignment.MiddleLeft;
         status.BackColor = Color.FromArgb(232, 240, 248);
-        status.Text = "Run 1.2.7 in VR once before applying Build 23. After a 1.2.7 Repair, close the launcher and apply Build 23 again. A friend on a monitor only needs 1.2.7 and Launch Flat.";
+        status.Text = "Run 1.2.7 in VR once before applying Build 24. After a 1.2.7 Repair, close the launcher and apply Build 24 again. A friend on a monitor only needs 1.2.7 and Launch Flat.";
         Controls.Add(status);
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
@@ -99,7 +99,7 @@ internal sealed class BuildWindow : Form
             var progress = new Progress<string>(text => status.Text = text);
             await Task.Run(() => installer.Prepare(((IProgress<string>)progress).Report));
             installer.OpenLauncher(true);
-            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 23 here.";
+            status.Text = "Choose Install in the launcher. For VR, launch once, close the game and launcher, then choose Apply Build 24 here.";
         }
         catch (Exception ex) { ShowError(ex); }
         finally { Working(false); }
@@ -156,7 +156,7 @@ internal sealed class BuildWindow : Form
             return 0;
         }
         catch (Exception ex) {
-            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 23", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args.Length == 0) MessageBox.Show(ex.Message, "Build 24", MessageBoxButtons.OK, MessageBoxIcon.Error);
             else Console.Error.WriteLine(ex.Message);
             return 1;
         }

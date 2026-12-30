@@ -617,8 +617,7 @@ ovrErrorInfo g_lastError{};
 // wrong. Kept configurable for performance tuning, not correctness.
 float g_renderScale = 1.0f;
 int   g_maxDim = 0;   // 0 = no cap; pass the runtime's recommendation through
-// The desktop window shows the right eye (deskmirror.cpp kMirrorView; the left eye until 2026-11-16). SHIPS ON since 2026-11-14 - Tier A, Jay: "Done. Ship it on" after RUN DM2
-// (DM1 "That's worked"; Discord share "no issues"). Trace docs/traces/20261114_1115_mirror_ship_on.md.
+// Live game window. The menu keeps its own right-eye backdrop.
 bool  g_mirror = true;
 // [DEP: vr_force_vsync_off] required-for=loading the game's VSync OFF in VR: patches the engine's own VSync=2 store (engine+0x2E63F2, inside the Oculus bring-up, INV-379) to 0 from ovr_Initialize, once at launch. Replaces the DXGI Present hook that crashed (INV-378, D-179). Jay 2026-10-03: "We NEED that to be off" / "it DOES AFFECT OTHER MACHINES"  tree=INERT. DEFAULT ON (Jay's requirement). Applies at launch only; the store only runs when the headset bring-up succeeds. WIDENED 2026-10-21 (Jay: "force the framerate cap to be off", "No new key"): the store is now a jmp to a stub that zeroes VSync, MaxFPS, HBAO+, DOF, PCSS and MotionBlur in the parsed video.scr values, and ovr_Create OK patches the engine frame limiter (engine+0x239E00) to ret - spec docs/superpowers/specs/2026-10-21-vr-video-force-design.md.
 bool  g_vrForceVsyncOff = true;
@@ -1307,6 +1306,7 @@ void LatchHeadYawDecouple()
 // it is counted rather than assumed.
 volatile LONG g_headSampled = 0;
 
+const char* const kDesktopModes[] = { "Dual eye (centered)", "Right eye (wide)", "Left eye (wide)", "Single eye (centered)" };
 const char* const kOffOn[]       = { "off", "on" };
 const char* const kWristPreset[] = { "A", "B (split)", "Custom" };   // ui_wrist_preset (wristquad.cpp kPresets)
 const char* const kWristHand[]   = { "Left", "Right", "Off" };                  // ui_wrist_<piece>_hand (controllers.h Hand 0 / 1)
@@ -1926,23 +1926,35 @@ const Setting kSettings[] = {
     // Desktop mirror (deskmirror.cpp; Jay 2026-11-14: "Add a toggle for the mirror in VR Comfort"; trace 20261114_1110). Live: read
     // every submit. Was group "Timing" (hidden tab in BETA, its text stripped).
     S_BOOL("mirror", g_mirror, "Desktop mirror", "VR Comfort",
-           "Show the right eye in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop."),
+           "Show the desktop camera in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop."),
     S_BOOL("comfort_desktop_viewer", dlvr::desktop21::tuning.enabled,
-          "Stabilized desktop viewer", "VR Comfort", "Smooth and frame the right eye in the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+          "Stabilized desktop viewer", "VR Comfort", "Smooth and frame the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+    S_ENUM("comfort_desktop_mode", dlvr::desktop21::tuning.mode,
+          "Desktop camera source", "VR Comfort", "Dual eye combines both views using depth. Missing pairs use a narrower centered view. Wide modes can shift toward the selected eye. Single eye keeps the right view centered.", kDesktopModes),
     S_INT("comfort_desktop_smooth_pct", dlvr::desktop21::tuning.smoothPct, 0, 100,
           "Desktop smoothing (%)", "VR Comfort", "Soften quick head rotations on the monitor. Higher values follow more slowly. Zero follows your head directly."),
     S_INT("comfort_desktop_fov_deg", dlvr::desktop21::tuning.fovDeg, 50, 120,
-          "Desktop horizontal FOV (degrees)", "VR Comfort", "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
+          "Desktop horizontal FOV (degrees)", "VR Comfort", "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered image."),
     S_INT("comfort_desktop_blur_pct", dlvr::desktop21::tuning.blurPct, 0, 100,
-          "Desktop turn blur (%)", "VR Comfort", "Blur the edges of the desktop picture during turns. The center stays clear. Zero disables turn blur."),
+          "Desktop turn blur (%)", "VR Comfort", "Blur the edges of the desktop picture during turns. Blur focus controls the clear area. Zero disables turn blur."),
     S_INT("comfort_desktop_run_pct", dlvr::desktop21::tuning.runPct, 0, 100,
-          "Desktop running blur (%)", "VR Comfort", "Use depth and camera travel to blur passing scenery as you move. Requires a matched stereo depth and motion frame. Zero disables running blur."),
+          "Desktop running blur (%)", "VR Comfort", "Use depth and camera travel to blur passing scenery as you move. Requires recent depth and camera data. Zero disables running blur."),
     S_INT("comfort_desktop_object_pct", dlvr::desktop21::tuning.objectPct, 0, 100,
           "Desktop object blur (%)", "VR Comfort", "Use the motion vectors supplied to the upscaler for moving objects. Zero disables object blur. Both vector effects pause during alternate-eye rendering."),
     S_BOOL("comfort_desktop_horizon", dlvr::desktop21::tuning.horizon,
           "Level desktop horizon", "VR Comfort", "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
     S_BOOL("comfort_desktop_wide", dlvr::desktop21::tuning.wide,
           "Desktop 16:9 framing", "VR Comfort", "Fit a widescreen picture inside the existing game window. Adds black bars as needed. Off fills the window."),
+    S_BOOL("comfort_desktop_focus_aim", dlvr::desktop21::tuning.followAim,
+          "Follow aim point", "VR Comfort", "Keep the active 3D gun, bow or grapple target sharp. Uses Focus X and Y when off or when the target is unavailable."),
+    S_INT("comfort_desktop_focus_x_pct", dlvr::desktop21::tuning.focusXPct, 0, 100,
+          "Focus X (%)", "VR Comfort", "Horizontal focus from the left edge of the active picture. 50 is centered."),
+    S_INT("comfort_desktop_focus_y_pct", dlvr::desktop21::tuning.focusYPct, 0, 100,
+          "Focus Y (%)", "VR Comfort", "Vertical focus from the top of the active picture. 50 is centered."),
+    S_FLOAT("comfort_desktop_focus_radius_pct", dlvr::desktop21::tuning.focusRadiusPct, 0.f, 50.f,
+          "Clear radius (%)", "VR Comfort", "Keep this radius around the focus sharp for turn, running and object blur. Measured as a percentage of picture height."),
+    S_FLOAT("comfort_desktop_focus_fade_pct", dlvr::desktop21::tuning.focusFadePct, 0.f, 100.f,
+          "Fade width (%)", "VR Comfort", "Distance from the clear radius to full blur as a percentage of picture height. Zero gives a hard edge."),
     S_ENUM("calib_posture", dlvr::CalibPosture, "I play (calibration)", "VR Comfort",
            "Standing or seated - asked first by the calibration screen ('Calibrate my arms' at the top of the menu), which saves "
            "your answer here. The seated poses are not built yet, so the screen asks you to stand either way.",
@@ -10909,9 +10921,10 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
     s->submitEnteredAt = NowSeconds();
     // Consume a motion frame on EVERY submit, including early returns and
     // frames skipped by the 60 Hz monitor cap. Never retain one for later.
-    const bool vectors = g_mirror && ::dlvr::desktop21::tuning.enabled &&
-        (::dlvr::desktop21::tuning.runPct > 0 || ::dlvr::desktop21::tuning.objectPct > 0);
-    const int mirrorEye = ::dlvr::deskmirror::kMirrorView ^ (s->eyeAssign == 1 && g_autoEyeAssign) ^ g_swapEyes;
+    const auto& desktopCfg = ::dlvr::desktop21::tuning;
+    const bool vectors = g_mirror && desktopCfg.enabled &&
+        (desktopCfg.mode == 0 || desktopCfg.runPct > 0 || desktopCfg.objectPct > 0);
+    const int mirrorEye = desktopCfg.PrimaryEye() ^ (s->eyeAssign == 1 && g_autoEyeAssign) ^ g_swapEyes;
     ::dlvr::deskmirror::MotionSubmit(s->device, mirrorEye,
         vectors && !AfwAltEye && s->posesValid && !OverlayVisible() && !CalibScreenActive() &&
         ::dlvr::uipin::MenuState() == 0 && !::dlvr::uipin::GamePausedForMenu(), s->submitEnteredAt);
@@ -11414,11 +11427,8 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
             }
             // The loading-screen void copies only this view's chain, before the release below.
             ::dlvr::loadscreen::NoteEyeChain(e, c->handle, static_cast<int64_t>(ToDxgi(c->desc.Format)));
-            // DESKTOP MIRROR, ONE EYE (deskmirror.h; Jay 2026-11-14 "The desktop window should show what the headset sees"; trace
-            // docs/traces/20261114_1030_desktop_mirror_single_eye.md). The engine copies the mirror texture into its window after
-            // every submit (INV-379), so this fills it with view 1's (the right eye's) image - the texture and rectangle projViews[1] is given -
-            // cropped to the window's shape. mirror=1: live, at most 60 per second. The overlay still forces a backdrop every 8th
-            // submit while the mod menu is open, so the panel (OverlayRenderToMirror, after the layers) has the game behind it.
+            // The engine copies this mirror to the window after submit.
+            // Both views are still acquired here on a shared swapchain.
             // Drawn BEFORE this chain's release below: an image may only be read while it is acquired. The old CopyResource here
             // never ran: the eye images are TYPELESS (27) and the mirror sRGB (29), so it refused on every submit.
             constexpr unsigned kBackdropEveryNFrames = 8;
@@ -11430,10 +11440,11 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
                 }
                 const int why = ::dlvr::deskmirror::Due(g_mirror, backdropDue);
                 if (why != 0) {
-                    // The view the window shows (deskmirror::kMirrorView = 1, the RIGHT eye; Jay 2026-11-16; trace
-                    // 20261116_1925_desktop_mirror_right_eye): drawn HERE, in view 0's pass, because a shared chain is released
-                    // in this pass below - but from that view's own source, picked exactly as the loop picks src.
-                    int msrc = srcForView[::dlvr::deskmirror::kMirrorView];
+                    bool useViewer = why == 1 && ::dlvr::desktop21::tuning.enabled && s->posesValid &&
+                                     !OverlayVisible() && !::dlvr::CalibScreenActive() &&
+                                     ::dlvr::uipin::MenuState() == 0 && !::dlvr::uipin::GamePausedForMenu();
+                    const int view = useViewer ? desktopCfg.PrimaryEye() : ::dlvr::deskmirror::kMirrorView;
+                    int msrc = srcForView[view];
                     if (g_swapEyes) {
                         msrc = 1 - msrc;
                     }
@@ -11449,12 +11460,8 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
                     // Use the orientation paired to the pixels, including the prior
                     // source of an unreconstructed AFW eye. Never feed this filtered
                     // view back into projection, controller tracking or the camera.
-                    constexpr int view = ::dlvr::deskmirror::kMirrorView;
                     ::dlvr::desktop21::Quat mirrorQ{};
                     bool held = false;
-                    bool useViewer = why == 1 && ::dlvr::desktop21::tuning.enabled && s->posesValid &&
-                                     !OverlayVisible() && !::dlvr::CalibScreenActive() &&
-                                     ::dlvr::uipin::MenuState() == 0 && !::dlvr::uipin::GamePausedForMenu();
                     if (useViewer) {
                         XrQuaternionf value = s->views[view].pose.orientation;
                         if (g_useRenderPose && renderPose) {
@@ -11472,8 +11479,20 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
                         }
                         mirrorQ = {value.x, value.y, value.z, value.w};
                     }
+                    const int leftRect[4] = { viewport[0].Pos.x, viewport[0].Pos.y, viewport[0].Size.w, viewport[0].Size.h };
+                    const bool sharedPair = useViewer && desktopCfg.mode == 0 && !AfwAltEye && !held &&
+                        !g_debugSingleEye && !g_swapEyes && src == 0 && msrc == 1 && c == mc &&
+                        (!colorTex[1] || colorTex[1] == colorTex[0]);
+                    float eyeX = 0.f;
+                    if (useViewer && desktopCfg.followAim) {
+                        const auto& p = s->views[view].pose.position;
+                        const auto& h = s->headPose;
+                        const float x = UnrotateBy(h.orientation, {p.x-h.position.x,p.y-h.position.y,p.z-h.position.z}).x;
+                        if (x > -.08f && x < .08f) { eyeX = x; }
+                    }
                     if (::dlvr::deskmirror::Draw(s->device, s->mirrors[0]->tex, shown, ToDxgi(mc->desc.Format),
-                                                  vr, msrc, why, useViewer ? &mirrorQ : nullptr, held)) {
+                                                  vr, msrc, why, useViewer ? &mirrorQ : nullptr, held,
+                                                  sharedPair ? leftRect : nullptr, eyeX)) {
                         mirrorRefreshed = true;
                     }
                 }

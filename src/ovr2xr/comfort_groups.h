@@ -26,9 +26,13 @@ inline constexpr Section sections[] = {
         "comfort_deadzone_crouch_deg", "comfort_direction_deg"
     }},
     { "Desktop viewer", false, {
-        "mirror", "comfort_desktop_viewer", "comfort_desktop_smooth_pct", "comfort_desktop_fov_deg",
+        "mirror", "comfort_desktop_viewer", "comfort_desktop_mode", "comfort_desktop_smooth_pct", "comfort_desktop_fov_deg",
         "comfort_desktop_blur_pct", "comfort_desktop_run_pct", "comfort_desktop_object_pct",
         "comfort_desktop_horizon", "comfort_desktop_wide"
+    }},
+    { "Blur focus", false, {
+        "comfort_desktop_focus_aim", "comfort_desktop_focus_x_pct", "comfort_desktop_focus_y_pct",
+        "comfort_desktop_focus_radius_pct", "comfort_desktop_focus_fade_pct"
     }},
     { "Turning & movement", true, {
         "comfort_stand_follow_ms", "comfort_walk_follow_ms", "comfort_sprint_follow_ms",

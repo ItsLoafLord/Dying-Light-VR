@@ -1,22 +1,22 @@
 ![Dying Light VR](assets/branding/banner.png)
-# Dying Light VR 1.2.7 · Physical Turning · Build 23 Desktop Camera
+# Dying Light VR 1.2.7 · Physical Turning · Build 24 Dual Eye Desktop Camera
 
-An unofficial Windows x64 fork of [bymodify-ux's Dying Light VR 1.2.7](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7). Turn physically and use the stick to move. Body Lock keeps real steps from moving your character. Build 23 moves all nine monitor controls into **Desktop Camera** in the headset and the included custom launcher. It corrects 16:9 framing when the game reports a single-eye window and shows the last rendered horizontal FOV in the headset. **HUD → HUD panel** now allows 1° to 120° of turn before following. The old 15° minimum moves to 1° on upgrade. Movement, torso alignment, eye position and desktop blur settings stay unchanged.
+An unofficial Windows x64 fork of [bymodify-ux's Dying Light VR 1.2.7](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7). Turn physically and use the stick to move. Body Lock keeps real steps from moving your character. Build 24 uses both eyes to give the desktop camera a centered 100° horizontal field of view when coverage allows. **Desktop Camera** in the headset and custom launcher lets you switch sources, tune smoothing and blur, and keep the aim point or a chosen area sharp. Headset camera, movement, HUD and torso behavior are unchanged from the previous build.
 
 ## Install or upgrade
 
-1. Open [Windows builds on GitHub Actions](https://github.com/ItsLoafLord/Dying-Light-VR/actions/workflows/physical-turning.yml?query=branch%3Aloaf%2F1.2.7-physical-turning). Sign in, select a successful Build 23 Desktop Camera run and download **DyingLightVR-1.2.7-Build23-Win64** under Artifacts.
-2. Extract the whole ZIP outside the game and Program Files. Open **Build23.exe**. For a new install, select **Set up 1.2.7**, install through the bundled launcher and launch in VR once.
-3. Close the game and launcher in VR mode. Select **Apply Build 23** and point it to **DyingLightGame.exe**. Leave **Use Build 23 VR Comfort defaults** unchecked to keep your settings.
-4. Use **Open launcher** for the custom launcher with the **Desktop Camera** tab. Select **Launch in VR**. The launcher may report a changed DLL. Skip **Repair** and **Update**. If you already ran a 1.2.7 Repair, close the launcher and apply Build 23 again.
+1. Open [Windows builds on GitHub Actions](https://github.com/ItsLoafLord/Dying-Light-VR/actions/workflows/physical-turning.yml?query=branch%3Aloaf%2F1.2.7-physical-turning). Sign in, select a successful Build 24 Dual Eye Desktop Camera run and download **DyingLightVR-1.2.7-Build24-Win64** under Artifacts.
+2. Extract the whole ZIP outside the game and Program Files. Open **Build24.exe**. For a new install, select **Set up 1.2.7**, install through the bundled launcher and launch in VR once.
+3. Close the game and launcher in VR mode. Select **Apply Build 24** and point it to **DyingLightGame.exe**. Leave **Reset VR Comfort, HUD angle and Desktop Camera to Build 24 defaults** unchecked to keep your settings.
+4. Use **Open launcher** for the custom launcher with the **Desktop Camera** tab. Select **Launch in VR**. The launcher may report a changed DLL. Skip **Repair** and **Update**. If you already ran a 1.2.7 Repair, close the launcher and apply Build 24 again.
 
 For co-op, both players need the 1.2.7 mod data. A monitor player can use **Launch Flat** with the bundled launcher. Two VR players should use the same ZIP for matching pose builds.
 
-See the [VR Comfort settings](physical/README.md#vr-comfort), [desktop viewer and eye clearance](physical/README.md#new-in-build-23), [hand adjustments](physical/README.md#reach-and-holsters) and [installation, recovery and rollback instructions](physical/README.md#install-or-upgrade). Steam and Epic are supported. GOG and pirated versions are unsupported.
+See the [VR Comfort settings](physical/README.md#vr-comfort), [desktop viewer and eye clearance](physical/README.md#new-in-build-24), [hand adjustments](physical/README.md#reach-and-holsters) and [installation, recovery and rollback instructions](physical/README.md#install-or-upgrade). Steam and Epic are supported. GOG and pirated versions are unsupported.
 
 ## Build locally if Actions is queued
 
-Download and extract the full source ZIP for the Build 23 commit. On Windows x64, close the game and launcher, then run **Build-Windows.cmd** from that source folder. You need Git, Python 3.9 or later, Visual Studio 2022 or newer with x64 C++ tools, the Windows SDK, a matching CMake, the .NET Framework 4 compiler and internet access. The script fetches dependencies, builds and tests in a temporary folder, then writes **DyingLightVR-1.2.7-Build23-Win64-&lt;pose ID&gt;.zip** beside the script. Extract that ZIP and follow step 2 above. The script does not install anything into the game folder.
+Download and extract the full source ZIP for the Build 24 commit. On Windows x64, close the game and launcher, then run **Build-Windows.cmd** from that source folder. You need Git, Python 3.9 or later, Visual Studio 2022 or newer with x64 C++ tools, the Windows SDK, a matching CMake, the .NET Framework 4 compiler and internet access. The script fetches dependencies, builds and tests in a temporary folder, then writes **DyingLightVR-1.2.7-Build24-Win64-&lt;pose ID&gt;.zip** beside the script. Extract that ZIP and follow step 2 above. The script does not install anything into the game folder.
 
 ## Original project credits
 
@@ -185,7 +185,7 @@ The two mod DLLs (`LibOVRRT64_1.dll`, `xinput1_3.dll`) and the launcher land in 
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-The original project signs `DyingLightVR_Launcher.exe`. This fork bundles the original 1.2.7 launcher unchanged. The custom VR DLL and `Build23.exe` are unsigned. The roles below refer to the original project.
+The original project signs `DyingLightVR_Launcher.exe`. This fork bundles the original 1.2.7 launcher unchanged. The custom VR DLL and `Build24.exe` are unsigned. The roles below refer to the original project.
 
 - Committer and reviewer: [bymodify-ux](https://github.com/bymodify-ux)
 - Approver: [bymodify-ux](https://github.com/bymodify-ux)
