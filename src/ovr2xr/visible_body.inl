@@ -70,6 +70,7 @@ void Begin(void* ent)
 {
     aim = {};
     trace = {};
+    g_groundTrace = {};
     contact = {};
     posture = {};
     if (!rig.model) { return; }
@@ -182,6 +183,7 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     trace.centerX = result.centerX;
     trace.centerZ = result.centerZ;
     trace.bend = result.bend / ba::rad;
+    trace.clearance = result.clearance;
     return "applied";
 }
 

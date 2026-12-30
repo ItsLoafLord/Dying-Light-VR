@@ -49,6 +49,10 @@ int main(int argc, char** argv)
         {"comfort_down_deg","65",75}, {"comfort_eye_anchor","0",1}, {"comfort_ground_anchor","1",1},
         {"comfort_camera_gap_ms","80",150}, {"comfort_forward_pct","100",100},
         {"comfort_crouch_blend_ms","100",250},
+        {"comfort_reuse_neutral","1",1},
+        {"comfort_early_posture","1",1},
+        {"comfort_parkour_ms","150",300},
+        {"comfort_correction_log","1",1},
         {"comfort_motion_trace","0",1}
     };
     for (const auto& c : controls) {
@@ -119,5 +123,17 @@ int main(int argc, char** argv)
         CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*stand, cfg) == "12" && CurrentValue(*rate, cfg) == "0");
         CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*lean, cfg) == "0");
     }
-    std::cout << "Build 14 defaults, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    const auto* parkour = FindRow(rows, "comfort_parkour_ms");
+    for (int i = 0; i <= 300; ++i) {
+        cfg = ApplyEdits(cfg, rows, {{parkour->key, std::to_string(i)}});
+        CHECK(CurrentValue(*parkour, cfg) == std::to_string(i));
+        CHECK(CurrentValue(*FindRow(rows, "comfort_camera_gap_ms"), cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows, "comfort_crouch_blend_ms"), cfg) == "0");
+    }
+    cfg = ApplyEdits(cfg, rows, {{"comfort_correction_log", "1"}, {"comfort_early_posture", "1"}});
+    CHECK(CurrentValue(*FindRow(rows, "comfort_correction_log"), cfg) == "1");
+    CHECK(CurrentValue(*FindRow(rows, "comfort_motion_trace"), cfg) == "0");
+    CHECK(CurrentValue(*FindRow(rows, "comfort_early_posture"), cfg) == "1");
+    CHECK(CurrentValue(*FindRow(rows, "comfort_reuse_neutral"), cfg) == "0");
+    std::cout << "Build 15 defaults, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

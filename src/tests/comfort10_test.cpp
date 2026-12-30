@@ -165,7 +165,7 @@ static void gapsAndAir(unsigned hz)
     CHECK(!r.lock.motion.bridging && r.lock.weight<1 && r.lock.weight>0);
     r.cfg.gapMs=80;
     s.uncertainWalk=false; r.tick(); r.write();
-    // The local correction fades over 100 ms. Vertical travel stays
+    // The local correction follows the parkour curve. Vertical travel stays
     // native in flight, even when walking flags are momentarily valid.
     for (bool airborne : {true,false}) {
         for (unsigned i=1; i<=hz/5; ++i) {
@@ -173,7 +173,8 @@ static void gapsAndAir(unsigned hz)
             if (airborne) { s.root[1]+=i<=hz/10 ? 0.09f : -0.09f; }
             if (!airborne && i==1) { s.root[1]-=0.08f; } // Landing is not a stair.
             d=r.write(false,airborne);
-            const float fade=std::fmin(1.f,i*s.dt/0.1f);
+            const float t=std::fmin(1.f,1000.f*i*s.dt/r.cfg.parkourMs);
+            const float fade=t*t*(3-2*t);
             CHECK(closeEnough(d.local[1],-0.043f*(airborne ? 1-fade : fade)));
             CHECK(!d.stepY && !r.lock.motion.bridging);
             CHECK(r.write(false,airborne).local[1]==d.local[1]);
@@ -233,7 +234,8 @@ static void transitions(unsigned hz)
         r.tick();
         const auto d=r.write();
         CHECK(r.lock.ready && r.lock.motion.resumed && !d.stepY && !d.offsetX && !d.offsetZ);
-        CHECK(closeEnough(d.local[1],-0.04f*r.s.dt/0.10f));
+        const float t=r.s.dt*1000.f/r.cfg.parkourMs;
+        CHECK(closeEnough(d.local[1],-0.04f*t*t*(3-2*t)));
     };
     changed=base; changed.lock.pause("fixed-grab");
     CHECK(!changed.lock.motion.last.player && !changed.lock.weight && !changed.lock.confirmed);

@@ -19686,7 +19686,7 @@ struct Trace {
     float before = 0, applied = 0, target = 0, gain = 0;
     bool contactMatched = false;
     unsigned pelvisCalls = 0, pelvisAllowed = 0, pelvisDirect = 0;
-    float centerX = 0, centerZ = 0, bend = 0;
+    float centerX = 0, centerZ = 0, bend = 0, clearance = 0;
     int column = -1;
 };
 Aim aim;
@@ -34668,6 +34668,10 @@ struct GroundTrace {
     float duck = -1, posture = 1, local[3]{}, strideX = 0, strideZ = 0;
     bool limited = false;
     const char* mode = "off";
+    const char* source = "off";
+    const char* phase = "off";
+    bool fit = false, currentHead = false;
+    float fitGain = 0;
 };
 static GroundTrace g_groundTrace;
 
@@ -34676,9 +34680,57 @@ static GroundTrace g_groundTrace;
 namespace playertail {
 #include "visible_body.inl"
 
+// Log changes after the final eye and body writes. A proposed pose that
+// failed verification or rolled back never counts as an active correction.
+static void CorrectionLogTick()
+{
+    struct Window {
+        unsigned ticks = 0, reused = 0, early = 0, hips = 0, chest = 0, direct = 0, events = 0;
+        ULONGLONG next = 0;
+        const char* mode = nullptr;
+        const char* source = nullptr;
+        const char* phase = nullptr;
+        const char* body = nullptr;
+        unsigned flags = 0;
+    };
+    static Window w;
+    if (!physical::tuning.correctionLog) { w = {}; return; }
+    const auto& tr = g_groundTrace;
+    const auto& body = visiblebody::trace;
+    const bool hip = body.centerX != 0 || body.centerZ != 0;
+    const bool chest = body.clearance > .00001f;
+    const bool direct = body.pelvisDirect != 0;
+    const bool early = !tr.calibrated && (hip || chest);
+    const bool yaw = body.applied != 0;
+    const auto now = GetTickCount64();
+    if (!w.next) { w.next = now + 5000; }
+    if (now >= w.next) {
+        LOG("[CORRECTION15_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
+            w.ticks,w.reused,w.early,w.hips,w.chest,w.direct,w.events);
+        w.ticks = w.reused = w.early = w.hips = w.chest = w.direct = w.events = 0;
+        w.next = now + 5000;
+    }
+    ++w.ticks;
+    w.reused += tr.valid && std::strcmp(tr.source,"reused")==0;
+    w.early += early;
+    w.hips += hip;
+    w.chest += chest;
+    w.direct += direct;
+    const unsigned flags = hip | (chest<<1) | (direct<<2) | (yaw<<3) | (tr.fit<<4) | (tr.currentHead<<5);
+    if (w.mode == tr.mode && w.source == tr.source && w.phase == tr.phase &&
+        w.body == body.reason && w.flags == flags) { return; }
+    w.mode = tr.mode; w.source = tr.source; w.phase = tr.phase; w.body = body.reason; w.flags = flags;
+    ++w.events;
+    LOG("[CORRECTION15] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
+        "body=%s yaw=%d direct=%d hips=%d chest=%d clearanceMm=%.2f",
+        camyaw::follow::g_motionTick,tr.mode,tr.source,tr.phase,tr.weight,tr.currentHead,tr.fit,
+        body.reason,yaw,direct,hip,chest,1000.f*body.clearance);
+}
+
 void MotionTraceTick()
 {
     static ULONGLONG started = 0;
+    CorrectionLogTick();
     if (!physical::tuning.motionTrace) { started = 0; return; }
     if (!g_viewAnchorObj || uipin::GamePausedForMenu()) { return; }
     const auto model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
@@ -34690,9 +34742,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION14] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION15] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
-            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME14 in ms");
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME15 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34745,7 +34797,7 @@ void MotionTraceTick()
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION14] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION15] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
@@ -34755,7 +34807,8 @@ void MotionTraceTick()
         "alignPct=%d align=%s alignCol=%d alignTarget=%.2f alignBefore=%.2f alignApplied=%.2f alignAfter=%.2f "
         "alignGain=%.3f alignContact=%d lowerMask=%u pelvis=%.4f,%.4f,%.4f "
         "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f "
-        "pelvisCalls=%u pelvisAllowed=%u pelvisDirect=%u centerX=%.4f centerZ=%.4f bend=%.2f pelvisYawValid=%d pelvisYaw=%.2f",
+        "pelvisCalls=%u pelvisAllowed=%u pelvisDirect=%u centerX=%.4f centerZ=%.4f bend=%.2f pelvisYawValid=%d pelvisYaw=%.2f "
+        "source=%s phase=%s currentHead=%d fit=%d fitGain=%.3f clearanceMm=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34771,7 +34824,8 @@ void MotionTraceTick()
         lower[2][0],lower[2][1],lower[2][2],
         xrSign * camyaw::follow::g_motionViewYaw, xrSign * camyaw::follow::g_motionSteerYaw,
         alignTrace.pelvisCalls,alignTrace.pelvisAllowed,alignTrace.pelvisDirect,
-        alignTrace.centerX,alignTrace.centerZ,alignTrace.bend,pelvisYawValid ? 1 : 0,pelvisYaw);
+        alignTrace.centerX,alignTrace.centerZ,alignTrace.bend,pelvisYawValid ? 1 : 0,pelvisYaw,
+        tr.source,tr.phase,tr.currentHead,tr.fit,tr.fitGain,1000.f*alignTrace.clearance);
 }
 } // namespace playertail
 
@@ -34819,11 +34873,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     s.vis = static_cast<uintptr_t>(a1);
     s.moving = camyaw::follow::g_moving;
     s.travel = camyaw::follow::g_travel;
-    if (cfg.motionTrace) {
-        g_groundTrace = {};
-        g_groundTrace.tick = s.tick;
-        g_groundTrace.mode = grounded ? "ground" : cfg.eyeAnchor ? "eye" : "legacy";
-    }
+    // Clear on both native writes, even if the final one is rejected.
+    g_groundTrace = {};
+    g_groundTrace.tick = s.tick;
+    g_groundTrace.mode = grounded ? "ground" : cfg.eyeAnchor ? "eye" : "legacy";
     const auto priorTick = state.last.tick;
     const bool hadAnchor = state.last.player != 0;
     const bool wasPaused = state.paused != nullptr;
@@ -34844,7 +34897,7 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         } else {
             state.interrupt(s, reason, transient && cfg.lockAnimation);
         }
-        if (cfg.motionTrace) { g_groundTrace.mode = reason; }
+        g_groundTrace.mode = reason;
         stopped();
     };
     if (cfg.strength <= 0) { skip("disabled"); return; }
@@ -34861,7 +34914,7 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     if (s.player != camyaw::follow::g_htvObj) { skip("owner-changed"); return; }
     float duck = 0;
     if (!ComfortReadSpine(s.vis, s.spine, duck)) { skip("spine-read", true); return; }
-    if (cfg.motionTrace) { g_groundTrace.duck = duck; }
+    g_groundTrace.duck = duck;
     if (!grounded && duck > 0) { skip("crouch"); return; }
     const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root, s.uncertainWalk);
     if (issue.reason) { skip(issue.reason, issue.transient); return; }
@@ -34902,22 +34955,40 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         physical::AnimationPoint(s.spine, eye, twist, rotation, point);
         return true;
     };
-    const bool repeat = state.last.player == s.player && state.last.tick == s.tick;
+    const bool fresh = grounded && faceReady && HeadPoseValidNow();
+    g_groundTrace.currentHead = fresh;
+    if (grounded && (anchor.player != s.player || anchor.vis != s.vis ||
+        anchor.forward != CamEyeForward || anchor.up != CamEyeUpMm)) {
+        waiting = {};
+        havePoint = false;
+    }
+    const bool repeat = state.last.player == s.player && state.last.vis == s.vis && state.last.tick == s.tick;
     physical::Delta correction{};
     if (grounded) {
         // Don't sample a weapon swing, knockout, climb exit or an eye
         // write before the face bones and real headset pose are available.
         const auto q = LastReportedHead();
-        const bool quiet = faceReady && HeadPoseLocatedOnce() && std::fabs(2*(q.w*q.x-q.y*q.z)) < 0.50f &&
+        const bool quiet = fresh && std::fabs(2*(q.w*q.x-q.y*q.z)) < 0.50f &&
             (!g_epAttackMs || now-g_epAttackMs >= kEpSwingTailMs) &&
             (!g_epClimbMs || now-g_epClimbMs >= kEpClimbTailMs) &&
             !BreakoutPlayerGrabbed() && !playertail::itemrel::g_repairOn && !playertail::itemrel::g_climbOn &&
             !playertail::itemrel::RhDefOn() && !playertail::itemrel::RhReactOn();
         const bool airborne = playertail::itemrel::RhVaultOn() ||
             (s.uncertainWalk && (playertail::itemrel::RhReactOn() || playertail::itemrel::RhDefOn()));
-        correction = anchor.update(s, cfg, quiet, airborne, CamEyeForward, CamEyeUpMm, duck, rotation);
-        if (!state.last.player) { waiting = {}; stopped(); return; }
-        if (!anchor.ready || waiting.last.player) {
+        const float previous = anchor.weight;
+        correction = anchor.update(s, cfg, quiet, airborne, CamEyeForward, CamEyeUpMm, duck, rotation, fresh);
+        if (!state.last.player) {
+            waiting = {};
+            g_groundTrace.mode = state.event ? state.event : "rejected";
+            stopped();
+            return;
+        }
+        g_groundTrace.source = anchor.source();
+        g_groundTrace.phase = !anchor.active() ? "fallback" : state.bridging ? "bridge" :
+            !anchor.confirmed || s.uncertainWalk ? (anchor.weight > 0 ? "leaving" : "air") :
+            anchor.weight < 1 ? "entering" : "steady";
+        if (previous > 0 && !anchor.active()) { waiting = {}; }
+        if (!anchor.active() || waiting.last.player) {
             if (duck > 0 || anchor.weight >= 1 || airborne || s.uncertainWalk) {
                 waiting = {};
             } else {
@@ -34937,7 +35008,8 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         correction = state.update(s, cfg);
         if (!state.last.player || state.paused) { stopped(); return; }
     }
-    const bool fit = grounded && anchor.ready && anchor.confirmed && anchor.weight > 0 &&
+    const float fitWeight = grounded ? anchor.fitWeight(cfg,s,fresh) : 0.f;
+    const bool fit = fitWeight > 0 && duck < 1 &&
         ComfortBodyLock && ComfortBodyLockLeanCm == 0 && cfg.alignmentPct > 0 &&
         (cfg.chestClearanceCm > 0 || cfg.hipCenterPct > 0);
     float view[3]{};
@@ -35005,13 +35077,15 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     }
     // Both eye writes precede the body solve. Publish only the last
     // validated result, independently of optional movement diagnostics.
-    if (grounded && anchor.ready && s.uncertainWalk && anchor.confirmed && anchor.weight > 0) {
+    if (grounded && anchor.active() && s.uncertainWalk && anchor.confirmed && anchor.weight > 0) {
         playertail::visiblebody::contact = {s.player,s.vis,s.walk,s.body,s.tick,anchor.weight};
     }
     if (fit) {
         auto& p = playertail::visiblebody::posture;
         const auto q = LastReportedHead();
-        const float poseWeight = anchor.weight * physical::Percent(cfg.strength) * (1-duck);
+        const float poseWeight = fitWeight * physical::Percent(cfg.strength) * (1-duck);
+        g_groundTrace.fitGain = poseWeight;
+        g_groundTrace.fit = true;
         p.contact = {s.player,s.vis,s.walk,s.body,s.tick,poseWeight};
         for (int i=0; i<3; ++i) { p.eye[i] = view[i]+d[i]; }
         p.down = physical::Limit(2*(q.y*q.z-q.w*q.x),-1,1);
@@ -35024,10 +35098,11 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             p.centerPct = cfg.hipCenterPct;
         }
     }
+    g_groundTrace.calibrated = anchor.ready;
+    g_groundTrace.weight = anchor.weight;
+    g_groundTrace.valid = true;
     if (trace) {
         auto& tr = g_groundTrace;
-        tr.calibrated = anchor.ready;
-        tr.weight = anchor.weight;
         tr.posture = anchor.crouch.progress;
         tr.limited = anchor.limited;
         for (int i=0; i<3; ++i) { tr.local[i] = correction.local[i]; }
@@ -35035,7 +35110,6 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         tr.strideZ = correction.offsetZ;
         tr.uncertain = s.uncertainWalk;
         tr.bridge = state.bridging;
-        tr.valid = true;
     }
 }
 
@@ -35259,6 +35333,8 @@ void EyePointApply(__int64 a1)
     }
     // [LOADBEARING: cam_eye_forward] the camera base is moved here (and by cam_eye_arc's term)
     if (!EpAddLocal(a1, d, loc, &owner, htvL)) {
+        g_groundTrace = {};
+        g_groundTrace.mode = "eye-write";
         playertail::visiblebody::posture = {};
         playertail::visiblebody::contact = {};
         InterlockedIncrement64(&g_epFault);

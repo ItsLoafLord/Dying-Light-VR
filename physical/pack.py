@@ -67,6 +67,8 @@ motion = [
      "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     ('comfort_chest_clearance_cm', 'int', 18, 0, 25, 'Chest clearance (cm)',
      "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+    ('comfort_early_posture', 'bool', 1, 0, 1, 'Body fit while calibrating',
+     "Allow hip centering and chest clearance on solid ground while Grounded camera waits for calibration. Requires Body Lock with 0 cm lean and Body Alignment Strength above 0%."),
     ('comfort_stand_follow_ms', 'int', 30, 0, 250, 'Standing catch-up (ms)',
      "Time for the body to follow a turn beyond the standing deadzone. Lower values turn faster. Zero is instant. Grabbing a fixed object pauses body turning."),
     ('comfort_walk_follow_ms', 'int', 60, 0, 250, 'Walking catch-up (ms)',
@@ -87,14 +89,20 @@ motion = [
      "Start stabilizing body and travel heading at this downward angle. Lower values start sooner. Zero disables stabilization. Your view stays fully tracked."),
     ('comfort_ground_anchor', 'bool', 1, 0, 1, 'Grounded camera',
      "With Camera animation lock on, stand still and look level to set your eye height. Keep Body Lock on or turn Roomscale off. Independent eye position overrides this setting."),
+    ('comfort_reuse_neutral', 'bool', 1, 0, 1, 'Reuse standing calibration',
+     "After a compatible respawn, Grounded camera uses your last standing offset until you stand still and look level again. Off waits for a fresh measurement."),
     ('comfort_eye_anchor', 'bool', 0, 0, 1, 'Independent eye position',
      "Use the Build 09 eye position instead of Grounded camera. Requires Camera animation lock and Body Lock or Roomscale off."),
     ('comfort_camera_gap_ms', 'int', 80, 0, 150, 'Camera lock continuity (ms)',
      "Hold camera stabilization through brief changes in ground contact. Set to zero to skip the hold. Jumps and climbs keep their own motion."),
+    ('comfort_parkour_ms', 'int', 150, 0, 300, 'Parkour transition (ms)',
+     "Ease Grounded camera stabilization out on takeoff and back in on landing. Zero switches instantly. Fixed grabs and scripted actions always take priority."),
     ('comfort_crouch_blend_ms', 'int', 100, 0, 250, 'Crouch transition (ms)',
      "Grounded camera eases the vertical correction out when crouching and back in when standing. Zero switches immediately. Horizontal stabilization stays active."),
     ('comfort_forward_pct', 'int', 100, 0, 100, 'Forward smoothing (%)',
      "Reduce small horizontal jolts while moving forward with Camera animation lock on. Zero disables this correction. Stick speed and head tracking stay direct."),
+    ('comfort_correction_log', 'bool', 1, 0, 1, 'Log correction changes',
+     "Log changes to camera and body corrections, plus short summaries. Turn on Record movement diagnostics separately for frame-by-frame details."),
     ('comfort_motion_trace', 'bool', 0, 0, 1, 'Record movement diagnostics',
      "Record head, walk origin, camera, torso, held items and frame timing in the local log until switched off or you quit. Leave off for normal play."),
     ('comfort_animation_lock', 'bool', 1, 0, 1, 'Camera animation lock',
@@ -133,7 +141,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build14.exe', out)
+shutil.copy2('Build15.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -145,7 +153,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='14', upstream=pins,
+manifest = dict(build='15', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -161,6 +169,7 @@ manifest = dict(build='14', upstream=pins,
                 build11='62c7144bc1bbadfe5a42ddbc9d812e48b6256b7f0ebcf7a3b96400718cfed90a',
                 build12='f55f8a90fbc98f8c281eb29452c3c5904d0d4c6cc135ad4fe1b64d5939e645d9',
                 build13='2d56bee169a7a3916cb9a4d43fa404ad027b08be5a4580a5876dc4e56906d3fe',
+                build14='3fd4f89ee581a4372f59d9c445382e83da62e39d83c4bde83d4e69fcaf0a093d',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

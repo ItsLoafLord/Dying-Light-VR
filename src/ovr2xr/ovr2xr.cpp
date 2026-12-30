@@ -1696,6 +1696,8 @@ const Setting kSettings[] = {
           "Hip centering (%)", "VR Comfort", "Keep your visible hips centered as the neck pivot shifts with each turn. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
     S_INT("comfort_chest_clearance_cm", dlvr::physical::tuning.chestClearanceCm, 0, 25,
           "Chest clearance (cm)", "VR Comfort", "Bend the upper spine to ease the jacket out of view when you look down. Zero disables it. Requires Body Alignment Strength above 0%, Grounded camera and Body Lock with 0 cm lean."),
+    S_BOOL("comfort_early_posture", dlvr::physical::tuning.earlyPosture,
+          "Body fit while calibrating", "VR Comfort", "Allow hip centering and chest clearance on solid ground while Grounded camera waits for calibration. Requires Body Lock with 0 cm lean and Body Alignment Strength above 0%."),
     S_INT("comfort_deadzone_stand_deg", ComfortFollowAngles.stand, 0, 40,
           "Standing deadzone (degrees)", "VR Comfort", "Look around inside this angle. Turn farther and the body catches up completely, even with the stick centered."),
     S_INT("comfort_stand_follow_ms", dlvr::physical::tuning.standMs, 0, 250,
@@ -1724,14 +1726,20 @@ const Setting kSettings[] = {
           "Look-down stabilization (degrees)", "VR Comfort", "Start stabilizing body and travel heading at this downward angle. Lower values start sooner. Zero disables stabilization. Your view stays fully tracked."),
     S_BOOL("comfort_ground_anchor", dlvr::physical::tuning.groundAnchor,
           "Grounded camera", "VR Comfort", "With Camera animation lock on, stand still and look level to set your eye height. Keep Body Lock on or turn Roomscale off. Independent eye position overrides this setting."),
+    S_BOOL("comfort_reuse_neutral", dlvr::physical::tuning.reuseNeutral,
+          "Reuse standing calibration", "VR Comfort", "After a compatible respawn, Grounded camera uses your last standing offset until you stand still and look level again. Off waits for a fresh measurement."),
     S_BOOL("comfort_eye_anchor", dlvr::physical::tuning.eyeAnchor,
           "Independent eye position", "VR Comfort", "Use the Build 09 eye position instead of Grounded camera. Requires Camera animation lock and Body Lock or Roomscale off."),
     S_INT("comfort_camera_gap_ms", dlvr::physical::tuning.gapMs, 0, 150,
           "Camera lock continuity (ms)", "VR Comfort", "Hold camera stabilization through brief changes in ground contact. Set to zero to skip the hold. Jumps and climbs keep their own motion."),
+    S_INT("comfort_parkour_ms", dlvr::physical::tuning.parkourMs, 0, 300,
+          "Parkour transition (ms)", "VR Comfort", "Ease Grounded camera stabilization out on takeoff and back in on landing. Zero switches instantly. Fixed grabs and scripted actions always take priority."),
     S_INT("comfort_crouch_blend_ms", dlvr::physical::tuning.crouchMs, 0, 250,
           "Crouch transition (ms)", "VR Comfort", "Grounded camera eases the vertical correction out when crouching and back in when standing. Zero switches immediately. Horizontal stabilization stays active."),
     S_INT("comfort_forward_pct", dlvr::physical::tuning.forwardPct, 0, 100,
           "Forward smoothing (%)", "VR Comfort", "Reduce small horizontal jolts while moving forward with Camera animation lock on. Zero disables this correction. Stick speed and head tracking stay direct."),
+    S_BOOL("comfort_correction_log", dlvr::physical::tuning.correctionLog,
+          "Log correction changes", "VR Comfort", "Log changes to camera and body corrections, plus short summaries. Turn on Record movement diagnostics separately for frame-by-frame details."),
     S_BOOL("comfort_motion_trace", dlvr::physical::tuning.motionTrace,
           "Record movement diagnostics", "VR Comfort", "Record head, walk origin, camera, torso, held items and frame timing in the local log until switched off or you quit. Leave off for normal play."),
     S_BOOL("comfort_animation_lock", dlvr::physical::tuning.lockAnimation, "Camera animation lock", "VR Comfort",
@@ -7756,11 +7764,15 @@ void PollEvents(Session* s)
 // B13 (trace 20261115_1545): 1 from the first locate with BOTH valid bits, never cleared. Before it, s->headPose is still its
 // XrIdentity() start value (h = 0.000), which physical crouch once learned its standing level from (20261108_knife_logs).
 volatile LONG g_headLocatedOnce = 0;
+// Camera calibration runs on the game thread. Publish only a validity
+// timestamp rather than taking the frame lock from an animation callback.
+alignas(8) volatile LONG64 g_validLocateMs = 0;
 void LocateViews(Session* s)
 {
     if (!s || s->session == XR_NULL_HANDLE || !s->running ||
         !s->frameState.predictedDisplayTime) {
         dlvr::ControllersInvalidateTrackingFrame();
+        InterlockedExchange64(&g_validLocateMs, 0);
         dlvr::ClimbCancel("layer: session not running / no frame");   // trace 20261128_1350 T4
         return;
     }
@@ -7928,6 +7940,8 @@ void LocateViews(Session* s)
             s->frameState.predictedDisplayTime, s->appSpace, appBase,
             s->appBaseYawDeg * (3.14159265358979f / 180.0f), s->interactionOriginEpoch,
             s->state == XR_SESSION_STATE_FOCUSED && s->posesValid && !s->interactionOriginPendingTime);
+        InterlockedExchange64(&g_validLocateMs, s->posesValid && !s->interactionOriginPendingTime ?
+            static_cast<LONG64>(GetTickCount64()) : 0);
         // D-253 v3: one sample per frame for the recentre look-back (a re-locate of the same display time replaces it).
         // COST: one atan2 + a 20-byte copy per locate.
         if (oriOk && posOk) {
@@ -7969,6 +7983,7 @@ void LocateViews(Session* s)
         // Now that the real numbers are known, persist them for next launch.
         SaveHmdCache(s);
     } else {
+        InterlockedExchange64(&g_validLocateMs, 0);
         // Stamp failed observations too: a same-time retry must not refresh a missed frame's age.
         dlvr::ControllersPublishTrackingFrame(s->headPose, 0, interactionGrips,
             s->frameState.predictedDisplayTime, s->appSpace, appBase,
@@ -8886,7 +8901,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME14] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME15] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }
@@ -9220,6 +9235,7 @@ OVR_PUBLIC_FUNCTION(void) ovr_Destroy(ovrSession session)
         s->device->Release();
     }
     if (g_session == s) {
+        InterlockedExchange64(&g_validLocateMs, 0);
         g_session = nullptr;
     }
     delete s;
@@ -12286,6 +12302,11 @@ bool GetEyeAboveFloor(float* metres)
     return true;
 }
 bool HeadPoseLocatedOnce() { return InterlockedCompareExchange(&g_headLocatedOnce, 0, 0) != 0; }
+bool HeadPoseValidNow()
+{
+    const auto stamp = InterlockedCompareExchange64(&g_validLocateMs, 0, 0);
+    return stamp > 0 && GetTickCount64() - static_cast<ULONGLONG>(stamp) <= 100;
+}
 
 int&   OverlayKey()      { return g_overlayKey; }
 int&   OverlayPad()      { return g_overlayPad; }

@@ -24,6 +24,49 @@ struct GroundAnchor {
     unsigned samples = 0;
     bool confirmed = false, limited = false;
 
+    // Across a new local player/visual, keep only a measured, head-free
+    // offset. Candidate samples never overwrite this while the player moves.
+    struct Standing {
+        bool valid = false;
+        float point[3]{};
+        bool compatible(const Sample& s) const
+        {
+            const float x = point[0]-s.point[0], z = point[2]-s.point[2];
+            return valid && x*x+z*z <= .45f*.45f && std::fabs(point[1]-s.point[1]) <= .20f;
+        }
+    } prior{};
+    bool reused = false, compatibleLast = false;
+    float refine = 1, phase = 0, fitPhase = 0;
+
+    bool active() const { return ready || reused; }
+    const char* source() const
+    {
+        if (ready) { return refine < 1 ? "refining" : "measured"; }
+        return reused ? "reused" : "waiting";
+    }
+    static float ease(float t) { return t*t*(3-2*t); }
+    static float advance(float t, bool on, float dt, int ms)
+    {
+        if (ms <= 0) { return on ? 1.f : 0.f; }
+        const float step = dt*1000.f/Limit(static_cast<float>(ms),1,300);
+        const float next = t + (on ? step : -step);
+        return next < 1e-6f ? 0.f : next > .999999f ? 1.f : next;
+    }
+    float target(int i) const
+    {
+        if (reused) { return prior.point[i]; }
+        if (refine >= 1) { return neutral[i]; }
+        return prior.point[i] + (neutral[i]-prior.point[i])*ease(refine);
+    }
+    // The posture pass consumes the live, corrected view. It needs a valid
+    // owner and contact, but does not need to learn a standing offset first.
+    float fitWeight(const Settings& cfg, const Sample& s, bool tracking) const
+    {
+        if (!tracking || !confirmed || !motion.last.player) { return 0; }
+        if (!ready && (!cfg.earlyPosture || s.uncertainWalk)) { return 0; }
+        return cfg.earlyPosture ? ease(fitPhase) : weight;
+    }
+
     // Only retain the local animation correction, before slider and contact
     // weights. The game and PhysCrouchReportLiftY already coordinate height.
     // Never blend the walk origin or a tracked head position.
@@ -59,7 +102,9 @@ struct GroundAnchor {
         motion = {};
         motion.event = reason;
         samples = 0;
-        dwell = weight = uncertainTime = 0;
+        dwell = weight = phase = fitPhase = uncertainTime = 0;
+        compatibleLast = reused = false;
+        refine = 1;
         confirmed = limited = false;
         crouch = {};
     }
@@ -92,10 +137,10 @@ struct GroundAnchor {
     }
 
     Delta update(const Sample& s, const Settings& cfg, bool quiet, bool airborne,
-                 float eyeForward, float eyeUp, float duck = 0, const float* yaw = nullptr)
+                 float eyeForward, float eyeUp, float duck = 0, const float* yaw = nullptr, bool tracking = true)
     {
         if (!s.player || !s.vis || !s.walk || !s.body || !(s.dt > 0 && s.dt <= 0.10f) ||
-            !(duck >= 0 && duck <= 1)) {
+            !(duck >= 0 && duck <= 1) || !std::isfinite(eyeForward) || !std::isfinite(eyeUp)) {
             pause("invalid-sample");
             return {};
         }
@@ -113,8 +158,29 @@ struct GroundAnchor {
             }
         }
         if (player != s.player || vis != s.vis || forward != eyeForward || up != eyeUp) {
+            Standing saved{};
+            if (cfg.reuseNeutral && player && forward == eyeForward && up == eyeUp) {
+                saved = prior;
+                if (ready) {
+                    saved.valid = true;
+                    for (int i=0; i<3; ++i) { saved.point[i] = neutral[i]; }
+                }
+            }
             *this = {};
+            prior = saved;
             player = s.player; vis = s.vis; forward = eyeForward; up = eyeUp;
+        }
+        // A held XR pose may outlive the valid locate. Keep the cache,
+        // but require two fresh confirmations before using it again.
+        if (!tracking && !ready) {
+            if (reused) { pause("reuse-tracking"); }
+            compatibleLast = false;
+            samples = 0;
+        }
+        if (!cfg.reuseNeutral && prior.valid) {
+            if (reused) { pause("reuse-off"); }
+            prior = {};
+            refine = 1;
         }
         auto& m = motion;
         m.seeded = m.resumed = false;
@@ -137,7 +203,20 @@ struct GroundAnchor {
             // Keep an in-progress height transition across a short gap.
             // pause() already clears it on a stale or discontinuous walk.
             if (!continuous) { samples = 0; m.resetStride(); m.stairs = 0; }
-            calibrate(s, quiet && !airborne && duck == 0);
+            // Two different ticks with compatible eye geometry are needed.
+            // The second native eye write cannot grant or renew permission.
+            if (!ready) {
+                const bool match = tracking && !s.uncertainWalk && !airborne && duck == 0 &&
+                                   s.dt <= .05f && prior.compatible(s);
+                if (!reused && continuous && match && compatibleLast) { reused = true; }
+                compatibleLast = match;
+                calibrate(s, tracking && quiet && !airborne && duck == 0);
+                if (ready && reused) {
+                    reused = false;
+                    refine = 0;
+                }
+            }
+            if (refine < 1) { refine = advance(refine,true,s.dt,cfg.parkourMs); }
             crouch.advance(duck > 0, s.dt, cfg.crouchMs);
             if (airborne) {
                 confirmed = false;
@@ -149,16 +228,21 @@ struct GroundAnchor {
                 uncertainTime += s.dt;
             }
             const auto gap = static_cast<unsigned>(Limit(static_cast<float>(cfg.gapMs), 0, 150));
-            m.bridging = ready && confirmed && s.uncertainWalk && gap &&
+            m.bridging = active() && confirmed && s.uncertainWalk && gap &&
                 s.stampMs-m.confirmedMs <= gap && uncertainTime*1000 <= gap+0.001f;
-            const bool grounded = ready && confirmed && (!s.uncertainWalk || m.bridging);
+            const bool contact = confirmed && (!s.uncertainWalk || m.bridging);
+            const bool grounded = active() && contact;
             // Always follow live world travel, including the vertical part
             // of jumps. Only the local animation cancellation fades out.
             if (grounded && weight == 0 && !m.seeded) {
                 m.resumed = true;
                 m.event = "standing-return";
             }
-            weight = Limit(weight + (grounded ? 1.f : -1.f)*s.dt/0.10f, 0, 1);
+            phase = advance(phase,grounded,s.dt,cfg.parkourMs);
+            weight = ease(phase);
+            // Separate ramp so finding the first neutral never restarts
+            // a posture correction already active on the same walk.
+            fitPhase = advance(fitPhase,contact && tracking,s.dt,cfg.parkourMs);
             const float gain = Percent(cfg.strength)*weight;
             const int stride = s.travel == Travel::Forward ? cfg.forwardPct : cfg.strafePct;
             m.smoothStride(s, dx, dz, continuous && grounded ? gain*Percent(stride) : 0);
@@ -178,11 +262,11 @@ struct GroundAnchor {
         }
         limited = false;
         Delta out = m.output;
-        if (!ready || weight <= 0) { return out; }
+        if (!active() || weight <= 0) { return out; }
         // At full strength, eye + residual = calibrated offset, even if
         // the torso realigns between the two eye writes. Keep the actual
         // head, neck arc, walk position and held-item transforms live.
-        const float x = neutral[0]-s.point[0], z = neutral[2]-s.point[2];
+        const float x = target(0)-s.point[0], z = target(2)-s.point[2];
         const float length2 = x*x+z*z;
         const float gain = Percent(cfg.strength)*weight;
         float horizontal = gain*(1-Percent(cfg.sway));
@@ -192,7 +276,7 @@ struct GroundAnchor {
         }
         out.local[0] = x*horizontal;
         out.local[2] = z*horizontal;
-        const float y = neutral[1]-s.point[1];
+        const float y = target(1)-s.point[1];
         if (!crouch.active && std::fabs(y) > maxVertical) { limited = true; }
         out.local[1] = crouch.apply(Limit(y,-maxVertical,maxVertical))*gain*(1-Percent(cfg.bob));
         return out;

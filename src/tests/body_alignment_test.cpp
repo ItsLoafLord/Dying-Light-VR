@@ -429,6 +429,7 @@ static void visualPosture()
     CHECK(Prepare(sample,pivot,1,0,100,out,1,&p,live));
     samePose(sample.world[Hips],out.hips);
     CHECK(nearValue(out.chest[3]-p.eye[0],.18f));
+    CHECK(out.clearance>0 && nearValue(out.clearance,out.chest[3]-sample.world[Chest][3]));
     p.down=0;
     CHECK(!Prepare(sample,pivot,1,0,100,out,1,&p,live) && out.aligned);
     p.down=.9f;
@@ -437,6 +438,7 @@ static void visualPosture()
     p.centerPct=100;
     CHECK(Prepare(sample,pivot,1,0,100,out,1,&p,live));
     CHECK(nearValue(out.chest[3],sample.world[Chest][3]) && nearValue(out.chest[11],sample.world[Chest][11]));
+    CHECK(out.clearance==0 && out.bend>0); // moving the hips alone also bends the spine
     CHECK(!Prepare(sample,pivot,1,125*rad,100,out,1,&p,live) && !out.aligned);
     CHECK(!Prepare(sample,pivot,1,0,0,out,1,&p,live));
 

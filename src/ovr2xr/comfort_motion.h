@@ -26,6 +26,10 @@ struct Settings {
     bool armedHeading = true;
     bool groundAnchor = true;
     bool eyeAnchor = false;
+    bool reuseNeutral = true;
+    bool earlyPosture = true;
+    int parkourMs = 150;
+    bool correctionLog = true;
     bool motionTrace = false;
     int strength = 100;
     int bob = 0;

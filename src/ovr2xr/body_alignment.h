@@ -102,7 +102,7 @@ inline bool ClosePose(const float a[12], const float b[12])
     return true;
 }
 
-// A same-update snapshot of the calibrated eye. Never feed these visual
+// A same-update snapshot of the current eye. Never feed these visual
 // offsets into the headset, the walk controller or either hand target.
 struct Posture {
     Contact contact{};
@@ -129,7 +129,7 @@ struct Sample {
 struct Result {
     Locals local{};
     float chest[12]{}, top[12]{}, hips[12]{};
-    float before = 0, turn = 0, centerX = 0, centerZ = 0, bend = 0;
+    float before = 0, turn = 0, centerX = 0, centerZ = 0, bend = 0, clearance = 0;
     bool aligned = false, fitted = false;
 };
 
@@ -213,6 +213,10 @@ inline bool Fit(const Sample& in, const float pivot[3], const Posture& p, float 
     out.centerX=x;
     out.centerZ=z;
     out.bend=angle;
+    // The bend also compensates for hip translation. Measure just the
+    // additional forward clearance actually achieved by the chest.
+    const float after = -(p.eye[0]-out.chest[3])*lz + (p.eye[2]-out.chest[11])*lx;
+    out.clearance = back>0 && after>gap ? after-gap : 0.f;
     return coopik::LocalFromWorld(out.hips,spine,out.local.m[Spine]) &&
            coopik::LocalFromWorld(parent,out.chest,out.local.m[Chest]);
 }
