@@ -26,7 +26,8 @@ inline constexpr Section sections[] = {
     }},
     { "Desktop viewer", false, {
         "mirror", "comfort_desktop_viewer", "comfort_desktop_smooth_pct", "comfort_desktop_fov_deg",
-        "comfort_desktop_blur_pct", "comfort_desktop_horizon", "comfort_desktop_wide"
+        "comfort_desktop_blur_pct", "comfort_desktop_run_pct", "comfort_desktop_object_pct",
+        "comfort_desktop_horizon", "comfort_desktop_wide"
     }},
     { "Turning & movement", true, {
         "comfort_stand_follow_ms", "comfort_walk_follow_ms", "comfort_sprint_follow_ms",

@@ -1,10 +1,10 @@
-# Dying Light VR 1.2.7 · Build 21
+# Dying Light VR 1.2.7 · Build 21 Vectors
 
 Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 21 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
 ## New in Build 21
 
-Leave **Use Build 21 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. All seven new controls are available in Basic mode in the launcher and headset.
+Leave **Use Build 21 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. All nine new controls are available in Basic mode in the launcher and headset.
 
 ### Eye clearance
 
@@ -21,11 +21,17 @@ Leave **Desktop mirror** and **Stabilized desktop viewer** on to see the right e
 | Stabilized desktop viewer | On | Turn off to compare with the original desktop mirror. |
 | Desktop smoothing | 50% | Use 0–100%. Higher values follow turns more slowly. |
 | Desktop horizontal FOV | 90° | Request 50–120°. The actual field of view may be narrower to keep all four corners in the selected eye. |
-| Desktop motion blur | 0% | Try 20% for a softer edge during pans. This effect uses rotation and protects the center. It does not track moving objects. |
+| Desktop running blur | 55% | Blur passing scenery as you move. Try 70% for stronger streaks when sprinting. |
+| Desktop object blur | 35% | Blur moving surfaces with valid object vectors. Try zero to isolate scenery motion. |
+| Desktop turn blur | 0% | Try 20% for a softer edge during pans. |
 | Level desktop horizon | Off | Turn on to reduce roll within the available image. |
 | Desktop 16:9 framing | On | Fit widescreen inside the window with black bars as needed. Turn off to fill the window. |
 
-Check the monitor during a slow pan, a quick head turn and a menu open and close. If GPU time increases, keep blur at zero or turn off the stabilized viewer. In `dlvr_ovr2xr.log`, `[VIEWER21]` reports the active framing and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
+Running blur uses the depth of each surface and the distance the camera traveled between frames. It increases naturally with speed. Object blur reads the engine motion vectors used by the DLSS path before camera motion is added. This lets you turn your head without adding turn blur. The viewer protects the center and fades both effects near your hands. Surfaces without useful motion vectors may stay sharp.
+
+Compare a corridor sprint with a moving enemy crossing the edge of the picture while standing still. Look for `[VIEWER21] first matched scene` and a positive `vectorDraws` count in `dlvr_ovr2xr.log`. If the eye, depth, motion or camera data cannot be matched, the viewer skips running and object blur. It also skips both during alternate-eye rendering. To stop the extra texture copies, set running and object blur to 0%. Turn blur works independently.
+
+Check the monitor during a slow pan, a quick head turn and a menu open and close. In `dlvr_ovr2xr.log`, `[VIEWER21]` reports the active framing and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
 
 ## Reach and holsters
 
@@ -184,7 +190,9 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Stabilized desktop viewer | On | On or off |
 | Desktop smoothing | 50% | 0–100% |
 | Desktop horizontal FOV | 90° | 50–120° |
-| Desktop motion blur | 0% | 0–100% |
+| Desktop running blur | 55% | 0–100% |
+| Desktop object blur | 35% | 0–100% |
+| Desktop turn blur | 0% | 0–100% |
 | Level desktop horizon | Off | On or off |
 | Desktop 16:9 framing | On | On or off |
 | Body Lock | On | On or off |

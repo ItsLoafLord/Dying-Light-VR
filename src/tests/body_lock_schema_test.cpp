@@ -26,7 +26,8 @@ int main(int argc, char** argv)
     CHECK(advanced && hidden && advanced->type == "bool" && advanced->tab == "comfort");
     CHECK(CurrentValue(*advanced, cfg) == "0" && Visible(*advanced, cfg, rows) && !Visible(*hidden, cfg, rows));
     for (const char* key : {"comfort_eye_forward_mm", "comfort_desktop_viewer", "comfort_desktop_smooth_pct",
-                            "comfort_desktop_fov_deg", "comfort_desktop_blur_pct", "comfort_desktop_horizon",
+                            "comfort_desktop_fov_deg", "comfort_desktop_blur_pct", "comfort_desktop_run_pct",
+                            "comfort_desktop_object_pct", "comfort_desktop_horizon",
                             "comfort_desktop_wide", "comfort_free_reach_cm", "comfort_climb_reach_cm",
                             "comfort_holster_entry_pct", "comfort_holster_dwell_ms"}) {
         const auto* row = FindRow(rows, key);
@@ -65,6 +66,8 @@ int main(int argc, char** argv)
         {"comfort_desktop_smooth_pct","50",100,0},
         {"comfort_desktop_fov_deg","90",120,50},
         {"comfort_desktop_blur_pct","0",100,0},
+        {"comfort_desktop_run_pct","55",100,0},
+        {"comfort_desktop_object_pct","35",100,0},
         {"comfort_desktop_horizon","0",1,0},
         {"comfort_desktop_wide","1",1,0},
         {"comfort_body_alignment_pct","100",100},

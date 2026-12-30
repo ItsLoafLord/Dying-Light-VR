@@ -1934,7 +1934,11 @@ const Setting kSettings[] = {
     S_INT("comfort_desktop_fov_deg", dlvr::desktop21::tuning.fovDeg, 50, 120,
           "Desktop horizontal FOV (degrees)", "VR Comfort", "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
     S_INT("comfort_desktop_blur_pct", dlvr::desktop21::tuning.blurPct, 0, 100,
-          "Desktop motion blur (%)", "VR Comfort", "Blur the edges of the desktop picture during turns. The center stays clear. Zero switches blur off and reduces GPU work."),
+          "Desktop turn blur (%)", "VR Comfort", "Blur the edges of the desktop picture during turns. The center stays clear. Zero disables turn blur."),
+    S_INT("comfort_desktop_run_pct", dlvr::desktop21::tuning.runPct, 0, 100,
+          "Desktop running blur (%)", "VR Comfort", "Use depth and camera travel to blur passing scenery as you move. Requires a matched stereo depth and motion frame. Zero disables running blur."),
+    S_INT("comfort_desktop_object_pct", dlvr::desktop21::tuning.objectPct, 0, 100,
+          "Desktop object blur (%)", "VR Comfort", "Use the motion vectors supplied to the upscaler for moving objects. Zero disables object blur. Both vector effects pause during alternate-eye rendering."),
     S_BOOL("comfort_desktop_horizon", dlvr::desktop21::tuning.horizon,
           "Level desktop horizon", "VR Comfort", "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
     S_BOOL("comfort_desktop_wide", dlvr::desktop21::tuning.wide,
@@ -10903,6 +10907,14 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
     Guard lock;
     NoteThread("ovr_SubmitFrame", seen);
     s->submitEnteredAt = NowSeconds();
+    // Consume a motion frame on EVERY submit, including early returns and
+    // frames skipped by the 60 Hz monitor cap. Never retain one for later.
+    const bool vectors = g_mirror && ::dlvr::desktop21::tuning.enabled &&
+        (::dlvr::desktop21::tuning.runPct > 0 || ::dlvr::desktop21::tuning.objectPct > 0);
+    const int mirrorEye = ::dlvr::deskmirror::kMirrorView ^ (s->eyeAssign == 1 && g_autoEyeAssign) ^ g_swapEyes;
+    ::dlvr::deskmirror::MotionSubmit(s->device, mirrorEye,
+        vectors && !AfwAltEye && s->posesValid && !OverlayVisible() && !CalibScreenActive() &&
+        ::dlvr::uipin::MenuState() == 0 && !::dlvr::uipin::GamePausedForMenu(), s->submitEnteredAt);
     ::dlvr::loadscreen::Tick();   // the engine's background-render flag for this submit (loadscreen.h)
     // [GPUFRAME] (bootstrap, dlvr\gpu_frame.txt, INV-583): ONE GPU-timing frame boundary per submitted frame. This runs on the
     // executor thread (the one thread issuing D3D calls, INV-152), so the bootstrap may End() queries on the immediate context
@@ -12600,6 +12612,7 @@ extern "C" __declspec(dllexport) float dlvr_AfwMvObjectScale()
 // afw_rebuild's gate: the bootstrap hands over each GBuffer-pass view-projection (64 bytes) on the render thread.
 extern "C" __declspec(dllexport) void dlvr_AfwPushVp(const float* vp16)
 {
+    dlvr::deskmirror::MotionScene(vp16);
     dlvr::CamHookAfwPushVp(vp16);
 }
 
@@ -12610,6 +12623,7 @@ extern "C" __declspec(dllexport) void dlvr_AfwPushVp(const float* vp16)
 extern "C" __declspec(dllexport) int dlvr_SwapNoteExt(int k, void* tex, long v, int eye)
 {
     (void)v; (void)eye;
+    if (k == 'D') { dlvr::deskmirror::MotionComposite(tex); }
     if (k == 'D' && SubmitDrawnImage && tex) { g_sdDrawnTex = tex; }
     return -1;
 }
@@ -12749,6 +12763,7 @@ extern "C" __declspec(dllexport) int dlvr_AfwDepthWanted()
 // [AFWFG] (diag_afw_fg_probe): asked by the bootstrap at each GBuffer open - the hide test's phase (boneblend.cpp).
 extern "C" __declspec(dllexport) int dlvr_AfwFgProbePhase()
 {
+    dlvr::deskmirror::MotionBind();
     return dlvr::AfwFgProbePhase();
 }
 

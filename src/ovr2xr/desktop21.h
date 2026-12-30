@@ -10,6 +10,8 @@ struct Settings {
     int smoothPct = 50;
     int fovDeg = 90;
     int blurPct = 0;
+    int runPct = 55;
+    int objectPct = 35;
     bool horizon = false;
     bool wide = true;
 };
@@ -132,6 +134,7 @@ inline Rotation Level(Rotation view)
 
 struct Viewer {
     void Reset() { *this = Viewer{}; }
+    bool Continuous() const { return continuous_; }
 
     bool Update(Frame& out, const Settings& cfg, Quat pose, double timeSeconds,
                 float left, float right, float up, float down, float aspect)
@@ -159,6 +162,7 @@ struct Viewer {
             cfg.smoothPct != lastCfg_.smoothPct || cfg.horizon != lastCfg_.horizon ||
             left != previous_.left || right != previous_.right || up != previous_.up ||
             down != previous_.down || aspect != aspect_;
+        continuous_ = !snap;
         if (snap || s == 0.) {
             lead_ = smooth_ = eye;
         } else {
@@ -219,7 +223,7 @@ struct Viewer {
     }
 
 private:
-    bool valid_{};
+    bool valid_{}, continuous_{};
     double lastTime_{};
     float aspect_{};
     Settings lastCfg_{};

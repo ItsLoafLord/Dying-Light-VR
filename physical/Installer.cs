@@ -232,6 +232,8 @@ internal sealed class Installer
         "comfort_desktop_smooth_pct=50",
         "comfort_desktop_fov_deg=90",
         "comfort_desktop_blur_pct=0",
+        "comfort_desktop_run_pct=55",
+        "comfort_desktop_object_pct=35",
         "comfort_desktop_horizon=0",
         "comfort_desktop_wide=1",
         "comfort_spine_share_pct=65",

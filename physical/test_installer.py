@@ -61,11 +61,13 @@ viewer = (
     ('comfort_desktop_smooth_pct', 'int', '50', 0, 100),
     ('comfort_desktop_fov_deg', 'int', '90', 50, 120),
     ('comfort_desktop_blur_pct', 'int', '0', 0, 100),
+    ('comfort_desktop_run_pct', 'int', '55', 0, 100),
+    ('comfort_desktop_object_pct', 'int', '35', 0, 100),
     ('comfort_desktop_horizon', 'bool', '0', 0, 1),
     ('comfort_desktop_wide', 'bool', '1', 0, 1),
 )
 viewer_edits = ('comfort_eye_forward_mm=0\ncomfort_desktop_viewer=0\ncomfort_desktop_smooth_pct=0\n'
-                'comfort_desktop_fov_deg=103\ncomfort_desktop_blur_pct=27\ncomfort_desktop_horizon=1\ncomfort_desktop_wide=0\n')
+                'comfort_desktop_fov_deg=103\ncomfort_desktop_blur_pct=27\ncomfort_desktop_run_pct=0\ncomfort_desktop_object_pct=73\ncomfort_desktop_horizon=1\ncomfort_desktop_wide=0\n')
 position = (
     ('comfort_body_position_lock', 'bool', '1', 1),
     ('comfort_body_side_pct', 'int', '100', 100),

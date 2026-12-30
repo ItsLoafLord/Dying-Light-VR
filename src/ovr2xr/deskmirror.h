@@ -21,6 +21,13 @@ namespace deskmirror {
 // (before any chain is released) but takes this view's chain, rectangle and game eye; DrawPanel takes this view's half of the panel.
 constexpr int kMirrorView = 1;
 
+// The existing VR replay and submit callbacks run on the D3D11 render
+// thread. Observe their data without changing any bootstrap decisions.
+void MotionBind();
+void MotionScene(const float* vp);
+void MotionComposite(void* texture);
+void MotionSubmit(ID3D11Device* device, int eye, bool allowed, double seconds);
+
 // Why a submit draws: 0 = not this submit, 1 = live (mirror on, the 60 per second clock is due), 2 = the overlay's backdrop. Also keeps
 // the 30 s [DESKMIRROR] line. COST: off and the menu shut = not called; else one QueryPerformanceCounter.
 int Due(bool live, bool backdropDue);

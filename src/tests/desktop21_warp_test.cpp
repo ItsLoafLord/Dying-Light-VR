@@ -118,5 +118,47 @@ int main()
     draw();
     CHECK(result[32][4].b>30 && result[32][4].b<120 && result[32][6].b>20);
     CHECK(result[32][32].b>=253 && result[32][31].b<=2 && result[0][32].g==0);
-    std::puts("Desktop 21 WARP passed right-eye isolation, half-texel clamp, framing, edge blur and protected center.");
+    std::array<unsigned, N*N> object{};
+    object.fill(0x00002c00u); // R16G16_FLOAT (1/16, 0)
+    std::array<float, N*N> depth{};
+    depth.fill(.025f); // two meters, 5 cm near plane
+    tex.Usage=D3D11_USAGE_DEFAULT; tex.CPUAccessFlags=0; tex.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> velTex, zTex;
+    ComPtr<ID3D11ShaderResourceView> velSrv, zSrv;
+    tex.Format=DXGI_FORMAT_R16G16_FLOAT;
+    init={object.data(), N*sizeof(unsigned), 0};
+    DX(dev->CreateTexture2D(&tex, &init, &velTex));
+    DX(dev->CreateShaderResourceView(velTex.Get(), nullptr, &velSrv));
+    tex.Format=DXGI_FORMAT_R32_FLOAT;
+    init={depth.data(), N*sizeof(float), 0};
+    DX(dev->CreateTexture2D(&tex, &init, &zTex));
+    DX(dev->CreateShaderResourceView(zTex.Get(), nullptr, &zSrv));
+    ctx->PSSetShaderResources(1, 1, velSrv.GetAddressOf());
+    ctx->PSSetShaderResources(2, 1, zSrv.GetAddressOf());
+    c.frame.blur[0][2]=0;
+    c.framing[3]=0;
+    c.motion[1]=1; c.motion[2]=.05f; c.motion[3]=1;
+    c.geometry[0]=c.geometry[1]=N;
+    for (unsigned i=0;i<4;++i) c.reproject[5*i]=1;
+    const auto streak = [&]() {
+        CHECK(result[32][4].b>30 && result[32][4].b<120 && result[32][6].b>20);
+        CHECK(result[32][32].b>=253 && result[32][31].b<=2);
+    };
+    const auto sharp = [&]() { CHECK(result[32][4].b>=253 && result[32][6].b<=2); };
+    draw(); streak(); // isolated object motion
+    c.motion[3]=0; draw(); sharp(); // stale inputs
+    c.motion[3]=1; c.motion[1]=0; draw(); sharp();
+    c.motion[0]=1; c.reproject[3]=.1f; draw(); sharp(); // depth-independent motion cancels
+    c.reproject[3]=0; c.reproject[2]=-2.f*(4.f/N)/.025f;
+    draw(); streak(); // camera translation alone
+    c.reproject[2]=0; c.reproject[14]=((28.f/24.f)-1.f)/.025f;
+    draw(); streak(); // forward travel, radial streak
+    c.reproject[14]=0; c.motion[0]=0; c.motion[1]=1;
+    depth.fill(.1f);
+    ctx->UpdateSubresource(zTex.Get(), 0, nullptr, depth.data(), N*sizeof(float), 0);
+    draw(); sharp(); // suppress near objects
+    depth[32*N+4]=.025f;
+    ctx->UpdateSubresource(zTex.Get(), 0, nullptr, depth.data(), N*sizeof(float), 0);
+    draw(); sharp(); // no cross-silhouette taps
+    std::puts("Desktop WARP passed eye bounds, framing, turn, object, translation, stale input, center and near-field checks.");
 }

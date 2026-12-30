@@ -1,6 +1,7 @@
 """Package a replacement VR layer and its matching launcher preferences."""
 from pathlib import Path
 import hashlib
+import os
 import json
 import shutil
 import subprocess
@@ -61,8 +62,12 @@ motion = [
      "Soften quick head rotations on the monitor. Higher values follow more slowly. Zero follows your head directly."),
     ('comfort_desktop_fov_deg', 'int', 90, 50, 120, 'Desktop horizontal FOV (degrees)',
      "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
-    ('comfort_desktop_blur_pct', 'int', 0, 0, 100, 'Desktop motion blur (%)',
-     "Blur the edges of the desktop picture during turns. The center stays clear. Zero switches blur off and reduces GPU work."),
+    ('comfort_desktop_blur_pct', 'int', 0, 0, 100, 'Desktop turn blur (%)',
+     "Blur the edges of the desktop picture during turns. The center stays clear. Zero disables turn blur."),
+    ('comfort_desktop_run_pct', 'int', 55, 0, 100, 'Desktop running blur (%)',
+     "Use depth and camera travel to blur passing scenery as you move. Requires a matched stereo depth and motion frame. Zero disables running blur."),
+    ('comfort_desktop_object_pct', 'int', 35, 0, 100, 'Desktop object blur (%)',
+     "Use the motion vectors supplied to the upscaler for moving objects. Zero disables object blur. Both vector effects pause during alternate-eye rendering."),
     ('comfort_desktop_horizon', 'bool', 0, 0, 1, 'Level desktop horizon',
      "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
     ('comfort_desktop_wide', 'bool', 1, 0, 1, 'Desktop 16:9 framing',
@@ -230,7 +235,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
     raise ValueError('Stale scripts in output folder. Clean physical-build and try again.')
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
-revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+revision = os.environ.get('DLVR_SOURCE_REVISION') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 manifest = dict(build='21', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
@@ -256,6 +261,6 @@ manifest = dict(build='21', upstream=pins,
                 build20='5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
-                source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)
+                source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + ('loaf/1.2.7-physical-turning' if revision == 'source-archive' else revision))
 (out / 'build.json').write_text(json.dumps(manifest, indent=2), encoding='ascii')
 print('Physical turning for 1.2.7', revision, 'DLL bytes', len(binary), 'SHA256', manifest['layer'])

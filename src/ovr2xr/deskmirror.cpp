@@ -4,6 +4,9 @@
 #include <windows.h>
 #include <d3dcompiler.h>
 #include "desktop21_gpu.inl"
+#include "viewer_capture.h"
+#include "viewer_motion.h"
+#include "viewer_pair.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -56,6 +59,116 @@ double           g_cropF[4] = { 0.0, 0.0, 1.0, 1.0 };   // x, y, w, h as fractio
 ID3D11Texture2D* g_fresh = nullptr;
 long g_panelDraws = 0, g_panelFail = 0;
 bool g_firstPanel = false, g_saidPanelFail = false;
+
+// 1.2.7 reports the GBuffer bind, the fresh tonemap camera and the
+// composite on the replay thread. Keep a private copy of only the selected
+// eye. No engine texture is held after its tonemap event or the submit.
+struct MotionStream {
+    viewer_motion::Capture capture;
+    viewer_motion::Pair pair;
+    viewer_motion::History history;
+    viewer_motion::Projection selected, previous;
+    ID3D11DeviceContext* ctx = nullptr;
+    DWORD owner = 0;
+    int eye = -1;
+    const void* readyTarget = nullptr;
+    float transform[16]{};
+    float seconds = 0;
+    long binds = 0, scenes = 0, identified = 0, copied = 0, pairs = 0, draws = 0;
+    bool announced = false;
+
+    bool Active() const { return ctx && owner == GetCurrentThreadId(); }
+
+    void Stop()
+    {
+        capture.Shutdown();
+        if (ctx) { ctx->Release(); ctx = nullptr; }
+        owner = 0;
+        eye = -1;
+        pair = {};
+        history = {};
+        readyTarget = nullptr;
+        seconds = 0;
+    }
+
+    void Bind()
+    {
+        if (Active() && capture.Bind(ctx)) { ++binds; }
+    }
+
+    void Scene(const float* vp)
+    {
+        if (!Active()) { return; }
+        ++scenes;
+        uipanel::EyeTan t[2]{};
+        uipanel::GameEyeTan(0, &t[0]);
+        uipanel::GameEyeTan(1, &t[1]);
+        const float optics[2][4] = {{t[0].l,t[0].r,t[0].u,t[0].d}, {t[1].l,t[1].r,t[1].u,t[1].d}};
+        viewer_motion::Projection p;
+        if (!viewer_motion::Identify(p, vp, capture.inputWidth, capture.inputHeight, optics)) {
+            pair.rejected = true;
+        } else if (pair.Scene(p.eye)) {
+            ++identified;
+            if (p.eye == eye) {
+                if (capture.Copy(ctx)) { selected = p; ++copied; }
+                else { pair.rejected = true; }
+            }
+        }
+        capture.ClearInputs();
+    }
+
+    void Submit(ID3D11Device* device, int wanted, bool allowed, double now)
+    {
+        readyTarget = nullptr;
+        if (!allowed || !device) {
+            if (ctx) { Stop(); }
+            return;
+        }
+        if (eye != wanted || !Active()) {
+            Stop();
+            device->GetImmediateContext(&ctx);
+            owner = GetCurrentThreadId();
+            eye = wanted;
+            return;
+        }
+        capture.ClearInputs();
+        const bool ok = pair.Ready() && selected.eye == wanted && capture.motion && capture.depth;
+        seconds = history.Advance(now, capture.width, capture.height, wanted, ok);
+        if (seconds > 0 && viewer_motion::Reproject(transform, selected, previous)) {
+            readyTarget = pair.target;
+            ++pairs;
+        }
+        if (ok) { previous = selected; }
+        pair = {};
+        selected = {};
+    }
+
+    void Attach(desktop21::Constants& cb, MirrorEffect& effect, ID3D11Texture2D* shown, int gameEye,
+                const desktop21::Settings& settings, bool continuous)
+    {
+        effect.inputs[0] = effect.inputs[1] = nullptr;
+        if (!continuous || !readyTarget || readyTarget != shown || gameEye != eye || !Active()) { return; }
+        cb.motion[0] = viewer_motion::Exposure(settings.runPct, seconds);
+        cb.motion[1] = viewer_motion::Exposure(settings.objectPct, seconds);
+        if (cb.motion[0] == 0 && cb.motion[1] == 0) { return; }
+        cb.motion[2] = previous.nearM;
+        cb.motion[3] = 1.f;
+        cb.geometry[0] = static_cast<float>(capture.width);
+        cb.geometry[1] = static_cast<float>(capture.height);
+        cb.geometry[2] = previous.jitterUv[0];
+        cb.geometry[3] = previous.jitterUv[1];
+        for (int i=0; i<16; ++i) { cb.reproject[i] = transform[i]; }
+        effect.inputs[0] = capture.motion;
+        effect.inputs[1] = capture.depth;
+        ++draws;
+        if (!announced) {
+            LOG("[VIEWER21] first matched scene eye=%d RT3+depth=%ux%u running=%d object=%d",
+                eye, capture.width, capture.height, settings.runPct, settings.objectPct);
+            announced = true;
+        }
+    }
+};
+MotionStream g_motion;
 
 // These resources are used only by the existing desktop mirror, on the
 // submit thread. A failed setup falls back to the stock crop for the session.
@@ -116,7 +229,7 @@ struct Monitor {
         return true;
     }
 
-    MirrorEffect* Prepare(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& sd, const RectI& r,
+    MirrorEffect* Prepare(ID3D11Device* device, ID3D11Texture2D* shown, const D3D11_TEXTURE2D_DESC& sd, const RectI& r,
                           const uipanel::EyeTan& t, float windowAspect, int eye, double now,
                           const desktop21::Quat& pose, bool held)
     {
@@ -159,6 +272,7 @@ struct Monitor {
         ID3D11DeviceContext* context = nullptr;
         device->GetImmediateContext(&context);
         if (!context) { Reset(); return nullptr; }
+        g_motion.Attach(cb, effect, shown, eye, cfg, viewer.Continuous() && !held);
         context->UpdateSubresource(effect.constants, 0, nullptr, &cb, 0, 0);
         context->Release();
         if (!active) {
@@ -271,6 +385,17 @@ ID3D11RenderTargetView* RtvFor(ID3D11Device* dev, ID3D11Texture2D* mirror)
 
 }  // namespace
 
+void MotionBind() { g_motion.Bind(); }
+void MotionScene(const float* vp) { g_motion.Scene(vp); }
+void MotionComposite(void* texture)
+{
+    if (g_motion.Active()) { g_motion.pair.Composite(texture); }
+}
+void MotionSubmit(ID3D11Device* device, int eye, bool allowed, double seconds)
+{
+    g_motion.Submit(device, eye, allowed, seconds);
+}
+
 int Due(bool live, bool backdropDue)
 {
     const int64_t now = Now();
@@ -284,6 +409,12 @@ int Due(bool live, bool backdropDue)
             since, g_live, static_cast<double>(g_live) / since, kLivePerSec, g_backdrop, g_dueCalls, g_noSource, g_noWindow,
             g_minimised, g_noView, g_noFrame, g_notInit, g_panelDraws, g_panelFail, g_monitor.draws);
         g_monitor.draws = 0;
+        if (g_motion.ctx || g_motion.binds) {
+            LOG("[VIEWER21] GBuffer=%ld cameras=%ld identified=%ld copies=%ld pairs=%ld vectorDraws=%ld run=%d object=%d",
+                g_motion.binds, g_motion.scenes, g_motion.identified, g_motion.copied, g_motion.pairs, g_motion.draws,
+                desktop21::tuning.runPct, desktop21::tuning.objectPct);
+            g_motion.binds = g_motion.scenes = g_motion.identified = g_motion.copied = g_motion.pairs = g_motion.draws = 0;
+        }
         g_reportAt = now;
         g_live = g_backdrop = g_noSource = g_noWindow = g_minimised = g_noView = g_noFrame = g_notInit = 0;
         g_panelDraws = g_panelFail = 0;
@@ -351,7 +482,7 @@ bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown,
                           static_cast<float>((c.x + c.w) / sd.Width), static_cast<float>((c.y + c.h) / sd.Height) };
     MirrorEffect* effect = nullptr;
     if (orientation && haveTan && why == 1 && desktop21::tuning.enabled) {
-        effect = g_monitor.Prepare(device, sd, eyeRect, t, static_cast<float>(aspect), eye,
+        effect = g_monitor.Prepare(device, shown, sd, eyeRect, t, static_cast<float>(aspect), eye,
                                    static_cast<double>(now) / g_freq, *orientation, held);
     } else {
         g_monitor.Reset();
@@ -441,6 +572,8 @@ void DrawPanel(ID3D11Device* device, ID3D11Texture2D* panelImage, int w, int h)
 void Shutdown()
 {
     g_monitor.Shutdown();
+    g_motion.Stop();
+    g_motion.announced = false;
     for (int i = 0; i < g_nSrv; ++i) { if (g_srv[i].srv) { g_srv[i].srv->Release(); } }
     g_nSrv = 0;
     if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }

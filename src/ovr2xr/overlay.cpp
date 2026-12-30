@@ -5444,6 +5444,7 @@ void MirrorOpaqueBlend(const ImDrawList*, const ImDrawCmd* cmd)
     if (auto* effect = static_cast<MirrorEffect*>(cmd->UserCallbackData)) {
         g.context->PSSetShader(effect->shader, nullptr, 0);
         g.context->PSSetConstantBuffers(0, 1, &effect->constants);
+        if (effect->inputs[0]) { g.context->PSSetShaderResources(1, 2, effect->inputs); }
     }
 }
 // The menu panel's image is premultiplied (the bootstrap's lay-on blend): over the window's picture it is ONE / INV_SRC_ALPHA, the way
@@ -5495,12 +5496,20 @@ int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D
     dd.FramebufferScale = ImVec2(1.0f, 1.0f);
     dd.AddDrawList(g_mirrorList);
     // ImGui backs up the pixel shader and sampler but only uses a VS
-    // constant buffer. Restore the one extra PS slot after our image.
+    // constant buffer. Restore b0 and any extra vector SRVs after the image.
     ID3D11Buffer* previous = nullptr;
-    if (effect) { g.context->PSGetConstantBuffers(0, 1, &previous); }
+    ID3D11ShaderResourceView* previousViews[2]{};
+    if (effect) {
+        g.context->PSGetConstantBuffers(0, 1, &previous);
+        if (effect->inputs[0]) { g.context->PSGetShaderResources(1, 2, previousViews); }
+    }
     g.context->OMSetRenderTargets(1, &rtv, nullptr);
     ImGui_ImplDX11_RenderDrawData(&dd);
     if (effect) {
+        if (effect->inputs[0]) {
+            g.context->PSSetShaderResources(1, 2, previousViews);
+            for (auto* saved : previousViews) { if (saved) { saved->Release(); } }
+        }
         g.context->PSSetConstantBuffers(0, 1, &previous);
         if (previous) { previous->Release(); }
     }
