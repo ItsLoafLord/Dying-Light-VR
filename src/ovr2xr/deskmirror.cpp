@@ -2,6 +2,8 @@
 #include "deskmirror.h"
 
 #include <windows.h>
+#include <d3dcompiler.h>
+#include "desktop21_gpu.inl"
 
 #include <cstdint>
 #include <cstdio>
@@ -54,6 +56,120 @@ double           g_cropF[4] = { 0.0, 0.0, 1.0, 1.0 };   // x, y, w, h as fractio
 ID3D11Texture2D* g_fresh = nullptr;
 long g_panelDraws = 0, g_panelFail = 0;
 bool g_firstPanel = false, g_saidPanelFail = false;
+
+// These resources are used only by the existing desktop mirror, on the
+// submit thread. A failed setup falls back to the stock crop for the session.
+struct Monitor {
+    desktop21::Viewer viewer{};
+    MirrorEffect effect{};
+    bool failed = false, active = false;
+    int lastEye = -1;
+    RectI lastRect{};
+    float lastAspect = 0;
+    DXGI_FORMAT lastFormat = DXGI_FORMAT_UNKNOWN;
+    double lastSample = 0;
+    long draws = 0;
+
+    void Reset()
+    {
+        viewer.Reset();
+        lastSample = 0;
+        active = false;
+    }
+
+    void Shutdown()
+    {
+        if (effect.shader) { effect.shader->Release(); }
+        if (effect.constants) { effect.constants->Release(); }
+        *this = {};
+    }
+
+    bool Ensure(ID3D11Device* device)
+    {
+        if (failed) { return false; }
+        if (effect.shader && effect.constants) { return true; }
+        ID3DBlob* code = nullptr;
+        ID3DBlob* errors = nullptr;
+        HRESULT hr = D3DCompile(desktop21::kPixelSource, sizeof(desktop21::kPixelSource) - 1, "desktop21",
+                                nullptr, nullptr, "main", "ps_5_0", 0, 0, &code, &errors);
+        if (errors) {
+            LOG("[VIEWER21] shader: %.500s", static_cast<const char*>(errors->GetBufferPointer()));
+            errors->Release();
+        }
+        if (SUCCEEDED(hr) && code) {
+            hr = device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &effect.shader);
+        }
+        if (code) { code->Release(); }
+        if (SUCCEEDED(hr) && effect.shader) {
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = sizeof(desktop21::Constants);
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            hr = device->CreateBuffer(&desc, nullptr, &effect.constants);
+        }
+        if (FAILED(hr) || !effect.shader || !effect.constants) {
+            LOG("[VIEWER21] setup failed (0x%08lX), using original mirror", static_cast<unsigned long>(hr));
+            Shutdown();
+            failed = true;
+            return false;
+        }
+        return true;
+    }
+
+    MirrorEffect* Prepare(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& sd, const RectI& r,
+                          const uipanel::EyeTan& t, float windowAspect, int eye, double now,
+                          const desktop21::Quat& pose, bool held)
+    {
+        const auto cfg = desktop21::tuning;
+        if (r.w < 2 || r.h < 2 || r.x < 0 || r.y < 0 || static_cast<unsigned>(r.x) + r.w > sd.Width ||
+            static_cast<unsigned>(r.y) + r.h > sd.Height || !(windowAspect > 0.f) || !Ensure(device)) {
+            Reset();
+            return nullptr;
+        }
+        if (lastEye != eye || lastRect.x != r.x || lastRect.y != r.y || lastRect.w != r.w || lastRect.h != r.h ||
+            lastFormat != sd.Format || lastAspect != windowAspect) {
+            Reset();
+            lastEye = eye;
+            lastRect = r;
+            lastFormat = sd.Format;
+            lastAspect = windowAspect;
+        }
+        const float aspect = cfg.wide ? 16.f / 9.f : windowAspect;
+        desktop21::Constants cb{};
+        // An unreconstructed alternate-eye image may be repeated. Do not
+        // integrate the same orientation twice or invent a new blur sample.
+        if (held && lastSample > 0 && now - lastSample < .100) { now = lastSample; }
+        if (!viewer.Update(cb.frame, cfg, pose, now, t.l, t.r, t.u, t.d, aspect)) {
+            Reset();
+            return nullptr;
+        }
+        lastSample = now;
+        cb.atlas[0] = static_cast<float>(r.x) / sd.Width;
+        cb.atlas[1] = static_cast<float>(r.y) / sd.Height;
+        cb.atlas[2] = static_cast<float>(r.w) / sd.Width;
+        cb.atlas[3] = static_cast<float>(r.h) / sd.Height;
+        cb.framing[0] = windowAspect > aspect ? windowAspect / aspect : 1.f;
+        cb.framing[1] = aspect > windowAspect ? aspect / windowAspect : 1.f;
+        cb.framing[2] = aspect;
+        for (const auto& row : cb.frame.blur) {
+            if (row[0] || row[1] || row[2]) { cb.framing[3] = 1.f; }
+        }
+        cb.inset[0] = .5f / r.w;
+        cb.inset[1] = .5f / r.h;
+        ID3D11DeviceContext* context = nullptr;
+        device->GetImmediateContext(&context);
+        if (!context) { Reset(); return nullptr; }
+        context->UpdateSubresource(effect.constants, 0, nullptr, &cb, 0, 0);
+        context->Release();
+        if (!active) {
+            LOG("[VIEWER21] eye=%d windowAspect=%.4f pictureAspect=%.4f requestedHFov=%d smoothing=%d blur=%d level=%d",
+                eye, windowAspect, aspect, cfg.fovDeg, cfg.smoothPct, cfg.blurPct, static_cast<int>(cfg.horizon));
+            active = true;
+        }
+        return &effect;
+    }
+};
+Monitor g_monitor;
 
 int64_t Now()
 {
@@ -164,9 +280,10 @@ int Due(bool live, bool backdropDue)
     if (since >= kReportEverySec) {
         LOG("[DESKMIRROR] %.0f s: live draws %ld (%.1f / s, cap %d), menu backdrop draws %ld, of %ld submits | not drawn: no image held "
             "%ld, no window %ld, minimised %ld, no view %ld, no ImGui frame yet %ld, overlay not up %ld | game menu panel draws %ld, "
-            "failed %ld",
+            "failed %ld | stabilized %ld",
             since, g_live, static_cast<double>(g_live) / since, kLivePerSec, g_backdrop, g_dueCalls, g_noSource, g_noWindow,
-            g_minimised, g_noView, g_noFrame, g_notInit, g_panelDraws, g_panelFail);
+            g_minimised, g_noView, g_noFrame, g_notInit, g_panelDraws, g_panelFail, g_monitor.draws);
+        g_monitor.draws = 0;
         g_reportAt = now;
         g_live = g_backdrop = g_noSource = g_noWindow = g_minimised = g_noView = g_noFrame = g_notInit = 0;
         g_panelDraws = g_panelFail = 0;
@@ -175,11 +292,13 @@ int Due(bool live, bool backdropDue)
     if (live) {
         return g_gate.Due(now, g_freq / kLivePerSec) ? 1 : 0;
     }
+    g_monitor.Reset();
     g_gate.Reset();   // switched off: the next switch-on starts due
     return backdropDue ? 2 : 0;
 }
 
-bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown, DXGI_FORMAT eyeFmt, const int rect[4], int eye, int why)
+bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown, DXGI_FORMAT eyeFmt,
+          const int rect[4], int eye, int why, const desktop21::Quat* orientation, bool held)
 {
     if (!device || !mirror || why == 0) { return false; }
     if (!shown) {
@@ -230,7 +349,16 @@ bool Draw(ID3D11Device* device, ID3D11Texture2D* mirror, ID3D11Texture2D* shown,
     if (sd.Width == 0 || sd.Height == 0) { ++g_noView; return false; }
     const float uv[4] = { static_cast<float>(c.x / sd.Width), static_cast<float>(c.y / sd.Height),
                           static_cast<float>((c.x + c.w) / sd.Width), static_cast<float>((c.y + c.h) / sd.Height) };
-    const int rc = OverlayDrawImageToTarget(rtv, g_mirW, g_mirH, srv, uv);
+    MirrorEffect* effect = nullptr;
+    if (orientation && haveTan && why == 1 && desktop21::tuning.enabled) {
+        effect = g_monitor.Prepare(device, sd, eyeRect, t, static_cast<float>(aspect), eye,
+                                   static_cast<double>(now) / g_freq, *orientation, held);
+    } else {
+        g_monitor.Reset();
+    }
+    constexpr float full[4] = {0.f, 0.f, 1.f, 1.f};
+    const int rc = OverlayDrawImageToTarget(rtv, g_mirW, g_mirH, srv, effect ? full : uv, false, effect);
+    if (effect && rc == 0) { ++g_monitor.draws; }
     if (rc == 1) {
         ++g_notInit;
         if (!g_saidNotInit) { g_saidNotInit = true; LOG("[DESKMIRROR] the overlay is not initialised - not drawn (counted in the 30 s line)"); }
@@ -312,6 +440,7 @@ void DrawPanel(ID3D11Device* device, ID3D11Texture2D* panelImage, int w, int h)
 
 void Shutdown()
 {
+    g_monitor.Shutdown();
     for (int i = 0; i < g_nSrv; ++i) { if (g_srv[i].srv) { g_srv[i].srv->Release(); } }
     g_nSrv = 0;
     if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }

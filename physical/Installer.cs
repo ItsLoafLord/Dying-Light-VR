@@ -48,6 +48,7 @@ internal sealed class Installer
         public string build17 { get; set; }
         public string build18 { get; set; }
         public string build19 { get; set; }
+        public string build20 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -57,9 +58,9 @@ internal sealed class Installer
     {
         meta = new JavaScriptSerializer().Deserialize<Manifest>(
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
-        if (meta == null || meta.build != "20" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+        if (meta == null || meta.build != "21" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 20 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 21 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -88,7 +89,7 @@ internal sealed class Installer
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var client = new WebClient())
         {
-            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build20/1.2.7";
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build21/1.2.7";
             // The stock launcher treats release.txt as the availability signal.
             foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
             {
@@ -142,7 +143,7 @@ internal sealed class Installer
             meta.build01, meta.original02, meta.build03, meta.build04, meta.build05,
             meta.build06, meta.build07, meta.build08, meta.build09, meta.build10,
             meta.build11, meta.build12, meta.build13, meta.build14, meta.build15,
-            meta.build16, meta.build17, meta.build18, meta.build19, meta.layer
+            meta.build16, meta.build17, meta.build18, meta.build19, meta.build20, meta.layer
         };
         return 1 + Array.FindIndex(builds, value => Equal(hash, value));
     }
@@ -208,7 +209,7 @@ internal sealed class Installer
     }
 
     // Opt-in only. Unset values already inherit the defaults in the DLL and launcher.
-    private static readonly string[] MovementDefaults = {
+    private static readonly string[] ComfortDefaults = {
         "comfort_deadzone_stand_deg=5", "comfort_deadzone_walk_deg=5", "comfort_deadzone_sprint_deg=5",
         "comfort_stand_follow_ms=30", "comfort_walk_follow_ms=60", "comfort_sprint_follow_ms=60",
         "comfort_direction_deg=5", "comfort_body_lock=1", "comfort_body_lock_lean_cm=0",
@@ -226,6 +227,13 @@ internal sealed class Installer
         "comfort_body_depth_pct=100",
         "comfort_body_distance_cm=18",
         "comfort_body_return_ms=120",
+        "comfort_eye_forward_mm=15",
+        "comfort_desktop_viewer=1",
+        "comfort_desktop_smooth_pct=50",
+        "comfort_desktop_fov_deg=90",
+        "comfort_desktop_blur_pct=0",
+        "comfort_desktop_horizon=0",
+        "comfort_desktop_wide=1",
         "comfort_spine_share_pct=65",
         "comfort_chest_stability_ms=80",
         "comfort_jump_blend_ms=120",
@@ -261,8 +269,8 @@ internal sealed class Installer
         string tail = "comfort_body_follows_head=1";
         if (useDefaults)
         {
-            keys += "|" + String.Join("|", MovementDefaults.Select(item => item.Split('=')[0]));
-            tail += "\r\n" + String.Join("\r\n", MovementDefaults);
+            keys += "|" + String.Join("|", ComfortDefaults.Select(item => item.Split('=')[0]));
+            tail += "\r\n" + String.Join("\r\n", ComfortDefaults);
         }
         else if (migrateEye)
         {
@@ -307,12 +315,12 @@ internal sealed class Installer
         }
         else if (!Equal(Digest(dll, true), meta.stock))
             throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
-        bool installed = previous == 20 && !repaired;
+        bool installed = previous == 21 && !repaired;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
             if (!hasBackup || previous < 2)
-                throw new InvalidDataException("A complete installation of Builds 02 to 20 and its original backup are required.");
+                throw new InvalidDataException("A complete installation of Builds 02 to 21 and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -329,7 +337,7 @@ internal sealed class Installer
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
         if (installed && !useDefaults)
-            return "Build 20 is already installed. Adjust your settings in VR Comfort.";
+            return "Build 21 is already installed. Adjust your settings in VR Comfort.";
 
         var newDll = Path.Combine(Bundle, Files[0]);
         var schema = Path.Combine(Bundle, "launcher_schema.json");
@@ -339,7 +347,7 @@ internal sealed class Installer
         var binds = Path.Combine(root, Files[3]);
         var settings = Settings(cfg, useDefaults, previous == 9);
         if (installed && ReadOptional(cfg) == settings)
-            return "Build 20 VR Comfort defaults already active.";
+            return "Build 21 VR Comfort defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
         string source = (repaired ? "repaired-" : "") + previous.ToString("00");
@@ -348,7 +356,7 @@ internal sealed class Installer
         try
         {
             File.WriteAllText(cfg, settings, Utf8);
-            if (installed) return "Build 20 VR Comfort defaults applied. Your previous settings are in " + snapshot;
+            if (installed) return "Build 21 VR Comfort defaults applied. Your previous settings are in " + snapshot;
             File.WriteAllText(binds, controls, Utf8);
             File.Copy(schema, Path.Combine(root, Files[1]), true);
             File.Copy(newDll, dll, true);
@@ -363,7 +371,7 @@ internal sealed class Installer
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return (repaired ? "Reapplied Build 20 after 1.2.7 Repair. " : "Build 20 installed. ") +
+        return (repaired ? "Reapplied Build 21 after 1.2.7 Repair. " : "Build 21 installed. ") +
             (useDefaults ? "VR Comfort defaults applied." :
             previous == 9 ? "Independent eye position switched off. Other settings kept." :
             "Saved settings kept.") + " Adjust settings in VR Comfort. Skip Repair and Update.";

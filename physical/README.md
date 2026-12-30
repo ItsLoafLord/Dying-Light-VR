@@ -1,10 +1,33 @@
-# Dying Light VR 1.2.7 · Build 20
+# Dying Light VR 1.2.7 · Build 21
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 20 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 21 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 20
+## New in Build 21
 
-Leave **Use Build 20 VR Comfort defaults** unchecked on upgrade. Your saved settings stay in place and the four new controls use the defaults below. Movement, camera and crouch recovery keep their Build 19 behavior.
+Leave **Use Build 21 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. All seven new controls are available in Basic mode in the launcher and headset.
+
+### Eye clearance
+
+**VR Comfort → Body fit → Eye forward** adds **15 mm** of horizontal clearance after the torso has been positioned. Set it between **0 and 40 mm**. Zero restores the Build 20 placement. Keep Chest distance at 18 cm for the first comparison. Look down while standing, strafe and stop, then jump and land. Try 10 mm if the view feels too far forward near walls.
+
+The adjustment follows your horizontal look direction. It moves the tracked hand reference by the same amount so your weapon stays aligned. It requires an active Grounded camera and yields to fixed grips, vehicles, scripted cameras and menus. Movement, the torso target and the existing stabilization settings stay the same. In the logs, `viewForwardMm` is the extra clearance applied on that update.
+
+### Desktop viewer
+
+Leave **Desktop mirror** and **Stabilized desktop viewer** on to see the right eye in the existing game window. The viewer smooths rotation and fits the image inside the rendered eye. It keeps the existing 60 fps mirror cap. It does not change tracking or create a second window. Headset-only overlays may be absent. The original mirror handles menus and serves as a fallback if the effect cannot run.
+
+| VR Comfort control | Default | Adjustment |
+| --- | --- | --- |
+| Stabilized desktop viewer | On | Turn off to compare with the original desktop mirror. |
+| Desktop smoothing | 50% | Use 0–100%. Higher values follow turns more slowly. |
+| Desktop horizontal FOV | 90° | Request 50–120°. The actual field of view may be narrower to keep all four corners in the selected eye. |
+| Desktop motion blur | 0% | Try 20% for a softer edge during pans. This effect uses rotation and protects the center. It does not track moving objects. |
+| Level desktop horizon | Off | Turn on to reduce roll within the available image. |
+| Desktop 16:9 framing | On | Fit widescreen inside the window with black bars as needed. Turn off to fill the window. |
+
+Check the monitor during a slow pan, a quick head turn and a menu open and close. If GPU time increases, keep blur at zero or turn off the stabilized viewer. In `dlvr_ovr2xr.log`, `[VIEWER21]` reports the active framing and `[DESKMIRROR]` counts stabilized frames. To restore the previous view on both displays, turn off **Stabilized desktop viewer** and set **Eye forward** to 0 mm.
+
+## Reach and holsters
 
 Open **VR Comfort** and look for the reach and holster controls. These four settings are available in Basic mode. Choose **Show advanced settings** in the launcher or press **Basic +** in the headset for the full set of turning, body, camera and diagnostic controls. The two menus share this preference. If Body Position Lock has conflicting settings, the headset menu explains what to change. Hiding an option leaves its value in effect.
 
@@ -21,7 +44,7 @@ With **Body Position Lock** on, the visible torso eases back toward the game ani
 
 ## Body Position Lock
 
-**Body Position Lock** starts on. It centers the visible hips relative to the walk origin and aims the chest at one position behind your eyes. Moving the stick left, right, forward or backward and releasing it all use the same target. The body follows the corrected eye position on the current update. It never supplies the camera position or rotation.
+**Body Position Lock** starts on. It centers the visible hips relative to the walk origin and aims the chest at one position behind your eyes. Moving the stick left, right, forward or backward and releasing it all use the same target. The body follows the corrected eye position before the extra forward offset. It never supplies the camera position or rotation.
 
 - **Side-to-side centering** and **Forward/back centering** start at **100%**. Reduce either one to keep some of the original movement on that axis. Zero leaves that axis with the Build 17 fit.
 - **Chest distance** starts at **18 cm**. Increase it if the jacket is too close. Reduce it if the torso feels too far behind you. Zero targets the eye line and can bring clothing into view.
@@ -81,23 +104,23 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build20.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build21.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 19 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 20** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 20** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 20**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 20 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 21** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 21** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 21**. If already on 1.2.7, use Launch Flat directly. |
 
-Leave **Use Build 20 VR Comfort defaults** unchecked to keep saved values. Checking the box resets reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
+Leave **Use Build 21 VR Comfort defaults** unchecked to keep saved values. Checking the box resets eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 20. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 21. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 20** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
+**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 21** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
 
 **Co-op** requires the same 1.2.7 mod data on each PC. Have the VR player host a private session and invite the friend. Use the same ZIP on both VR PCs. For tracked arms, enable **Show my arms to co-op players**. Match the build ID in **Co-op.txt** to the current `[COOPNET] INSTALLED` line in each VR player's `dlvr_ovr2xr.log`. Two copies can both show 1.2.7 in the launcher while running different VR layers. Test a wave with each hand, a ledge grab and a reconnect. A flat player can skip the VR pose check. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 19 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 20 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -157,6 +180,13 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 
 | Control | Default | Range |
 | --- | --- | --- |
+| Eye forward | 15 mm | 0–40 mm |
+| Stabilized desktop viewer | On | On or off |
+| Desktop smoothing | 50% | 0–100% |
+| Desktop horizontal FOV | 90° | 50–120° |
+| Desktop motion blur | 0% | 0–100% |
+| Level desktop horizon | Off | On or off |
+| Desktop 16:9 framing | On | On or off |
 | Body Lock | On | On or off |
 | Body Lock lean limit | 0 cm | 0–25 cm |
 | Body Alignment Strength | 100% | 0–100% |
@@ -235,19 +265,19 @@ Stand on level ground with room to turn. Equip a pipe, release the stick, look d
 
 **Log correction changes** records the reason for a skipped pose even with detailed recording off. For example, `chest-tilt` means the chest was too tilted to level safely, `hip-angle` and `chest-angle` identify large heading differences, and `jump-air` means the ordinary jump has handed control back to the game. A `rollback` means the pose could not be applied or verified. Watch `jump`, `gain`, `sharedDeg` and `dampMm` for jump status, visual blend weight, shared turn and requested chest damping. The normal log also samples direction changes and the resting pose roughly 300 ms after returning to idle.
 
-In `[CORRECTION20]`, `duck` runs from 0 while standing to 1 at full crouch. A negative value means no crouch sample was available. During recovery, `guard` identifies the limiting check, including `chest-tilt`, `spine-rise`, `spine-length` or `eye-height`. The current pose limits are `tiltLimit` for the whole torso and `fitLimit` for positioning. A limit of zero hands that correction back to the animation. A limit of one allows the usual recovery and tracking checks to determine the strength.
+In `[CORRECTION21]`, `duck` runs from 0 while standing to 1 at full crouch. A negative value means no crouch sample was available. During recovery, `guard` identifies the limiting check, including `chest-tilt`, `spine-rise`, `spine-length` or `eye-height`. The current pose limits are `tiltLimit` for the whole torso and `fitLimit` for positioning. A limit of zero hands that correction back to the animation. A limit of one allows the usual recovery and tracking checks to determine the strength.
 
-In `[CORRECTION20]`, look for `settled=1` and `measured=1` after stopping. Compare `chestLeftMm` and `chestBackMm` across all four directions. With the default settings, a standing pose at full strength (`posGain=1`) targets 0 mm sideways and 180 mm behind the corrected eye. `posLimited=1` marks the pelvis or bend limit. `eyeLeftMm` and `eyeForwardMm` measure the corrected eye relative to the walk origin along the same horizontal axes. These values describe the verified game update. The final rendered frame can arrive later.
+In `[CORRECTION21]`, look for `settled=1` and `measured=1` after stopping. Compare `chestLeftMm` and `chestBackMm` across all four directions. With the default settings, a standing pose at full strength (`posGain=1`) targets 0 mm sideways and 180 mm behind the body fit reference. Add the horizontal offset in `viewForwardMm` for the final eye position when looking straight ahead. `posLimited=1` marks the pelvis or bend limit. `eyeLeftMm` and `eyeForwardMm` measure the corrected eye relative to the walk origin along the same horizontal axes. These values describe the verified game update. The final rendered frame can arrive later.
 
 For pipe swings compare the right and left `HANDGAP` summaries. Each shows how far the rendered palm was from the controller grip in millimetres. `REACH` groups samples where the virtual arm could not reach its target.
 
-Turn on **VR Comfort → Record movement diagnostics** for a short comparison. In `dlvr_ovr2xr.log`, check `[MOTION20]` for `torso=1` or `torso=0`. Compare `headTarget` (stabilized headset heading in world space) with `bodyTarget` and `alignAfter` on the same update. The fields `spineTwist`, `hipAssist`, `uprightDeg` and `armDelta` show the spine, visible pelvis, upright and arm adjustments. These angles are in degrees.
+Turn on **VR Comfort → Record movement diagnostics** for a short comparison. In `dlvr_ovr2xr.log`, check `[MOTION21]` for `torso=1` or `torso=0`. Compare `headTarget` (stabilized headset heading in world space) with `bodyTarget` and `alignAfter` on the same update. The fields `spineTwist`, `hipAssist`, `uprightDeg` and `armDelta` show the spine, visible pelvis, upright and arm adjustments. These angles are in degrees.
 
-With **Log correction changes** enabled, check `[CORRECTION20]` in `dlvr_ovr2xr.log`. The `source` field changes from `waiting` to `reused` on a compatible respawn, then to `refining` and `measured` after a steady standing sample. A first calibration goes straight from `waiting` to `measured`. The `phase` field shows when the camera is easing in or out. Check `mode` for interruptions and `body` for the result of the visual correction.
+With **Log correction changes** enabled, check `[CORRECTION21]` in `dlvr_ovr2xr.log`. The `source` field changes from `waiting` to `reused` on a compatible respawn, then to `refining` and `measured` after a steady standing sample. A first calibration goes straight from `waiting` to `measured`. The `phase` field shows when the camera is easing in or out. Check `mode` for interruptions and `body` for the result of the visual correction.
 
-A value of `fit=1` means the camera supplied a current pose. The `hips`, `chest` and `yaw` flags report applied changes after pose verification. `clearanceMm` is the additional chest clearance achieved on that update. `direct=1` means a native delay was overridden. The game can also turn directly on its own. The five-second `[CORRECTION20_SUM]` fields `freeReach` and `climbReach` count individual arm solves that used extra shoulder travel. Check `[HANDGAP R]` and `[HANDGAP L]` for the remaining gaps. Other counts include updates with a reused reference and successful hip or chest changes before measurement (`early`).
+A value of `fit=1` means the camera supplied a current pose. The `hips`, `chest` and `yaw` flags report applied changes after pose verification. `clearanceMm` is the additional chest clearance achieved on that update. `direct=1` means a native delay was overridden. The game can also turn directly on its own. The five-second `[CORRECTION21_SUM]` fields `freeReach` and `climbReach` count individual arm solves that used extra shoulder travel. Check `[HANDGAP R]` and `[HANDGAP L]` for the remaining gaps. Other counts include updates with a reused reference and successful hip or chest changes before measurement (`early`).
 
-For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION20]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
+For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION21]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
 
 Check `pelvisCalls`, `pelvisAllowed` and `pelvisDirect` during a standing turn looking down. These count the native checks, requests to delay a turn and requests overridden in the local update. When `pelvisYawValid` is 1, compare `pelvisYaw` with `chestYaw` to see whether the hips turned with the upper body. The feet can still step independently. `centerX` and `centerZ` give the visual hip offset in world metres. `bend` measures the spine adjustment in degrees.
 
@@ -255,7 +285,7 @@ Compare `viewYaw`, `steerYaw` and `body` to separate headset direction, look-dow
 
 Standing still briefly and then jumping makes it easier to match video to the log. Include a straight run, an uneven surface and a stop. Turn recording off after the test and collect the launcher logs before opening the game again.
 
-While enabled, `[MOTION20]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME20]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
+While enabled, `[MOTION21]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME21]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
 
 The Windows build opens the installer window and exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
 

@@ -335,6 +335,7 @@ target_link_libraries(LibOVRRT64_1 PRIVATE
     OpenXR::openxr_loader
     imgui::imgui
     d3d11
+    d3dcompiler
     dxgi
     # calibassets.cpp: WIC (CLSID_WICImagingFactory, the PNG decode) and COM (CoInitializeEx / CoCreateInstance).
     windowscodecs

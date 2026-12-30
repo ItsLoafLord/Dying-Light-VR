@@ -5437,9 +5437,14 @@ namespace {
 ImDrawList* g_mirrorList = nullptr;
 // The eye image is opaque picture, not UI: blending it over the mirror's last picture would mix two frames wherever its alpha is
 // below 1. This draw callback runs inside the backend's state backup, so the blend state comes back after the draw.
-void MirrorOpaqueBlend(const ImDrawList*, const ImDrawCmd*)
+void MirrorOpaqueBlend(const ImDrawList*, const ImDrawCmd* cmd)
 {
-    if (g.context) { g.context->OMSetBlendState(nullptr, nullptr, 0xffffffffu); }
+    if (!g.context) { return; }
+    g.context->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+    if (auto* effect = static_cast<MirrorEffect*>(cmd->UserCallbackData)) {
+        g.context->PSSetShader(effect->shader, nullptr, 0);
+        g.context->PSSetConstantBuffers(0, 1, &effect->constants);
+    }
 }
 // The menu panel's image is premultiplied (the bootstrap's lay-on blend): over the window's picture it is ONE / INV_SRC_ALPHA, the way
 // the compositor lays the panel quad over the eye (trace 20261114_1125). Created once, released in OverlayShutdown.
@@ -5454,8 +5459,9 @@ void MirrorPremulBlend(const ImDrawList*, const ImDrawCmd*)
 }  // namespace
 
 int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D11ShaderResourceView* srv, const float uv[4],
-                             bool premultiplied)
+                             bool premultiplied, MirrorEffect* effect)
 {
+    if (premultiplied) { effect = nullptr; }
     if (premultiplied && !g_mirrorPremulBlend && g.device) {
         D3D11_BLEND_DESC bd{};
         bd.RenderTarget[0].BlendEnable = TRUE;
@@ -5480,7 +5486,7 @@ int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D
     const ImTextureRef tex(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(srv)));
     g_mirrorList->PushTexture(tex);
     g_mirrorList->PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(w, h), false);
-    g_mirrorList->AddCallback(premultiplied ? MirrorPremulBlend : MirrorOpaqueBlend, nullptr);
+    g_mirrorList->AddCallback(premultiplied ? MirrorPremulBlend : MirrorOpaqueBlend, effect);
     g_mirrorList->AddImage(tex, ImVec2(0.0f, 0.0f), ImVec2(w, h), ImVec2(uv[0], uv[1]), ImVec2(uv[2], uv[3]), IM_COL32_WHITE);
     dd.Clear();
     dd.Valid = true;
@@ -5488,8 +5494,16 @@ int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D
     dd.DisplaySize = ImVec2(w, h);
     dd.FramebufferScale = ImVec2(1.0f, 1.0f);
     dd.AddDrawList(g_mirrorList);
+    // ImGui backs up the pixel shader and sampler but only uses a VS
+    // constant buffer. Restore the one extra PS slot after our image.
+    ID3D11Buffer* previous = nullptr;
+    if (effect) { g.context->PSGetConstantBuffers(0, 1, &previous); }
     g.context->OMSetRenderTargets(1, &rtv, nullptr);
     ImGui_ImplDX11_RenderDrawData(&dd);
+    if (effect) {
+        g.context->PSSetConstantBuffers(0, 1, &previous);
+        if (previous) { previous->Release(); }
+    }
     return 0;
 }
 

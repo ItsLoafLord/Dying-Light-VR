@@ -118,8 +118,14 @@ void OverlayRenderToMirror(ID3D11Texture2D* dst);
 // returned since 2026-11-14: before the first frame the backend's objects are created here instead.) 3 = not drawn, the premultiplied
 // blend state could not be made. `premultiplied` (2026-11-14, the menu panel in the window): ONE / INV_SRC_ALPHA over the target
 // instead of the opaque write.
+// Optional monitor-only shader, used just for the synchronous opaque draw.
+// The renderer owns the two resources for the duration of this call.
+struct MirrorEffect {
+    ID3D11PixelShader* shader;
+    ID3D11Buffer* constants;
+};
 int OverlayDrawImageToTarget(ID3D11RenderTargetView* rtv, float w, float h, ID3D11ShaderResourceView* srv, const float uv[4],
-                             bool premultiplied = false);
+                             bool premultiplied = false, MirrorEffect* effect = nullptr);
 
 void OverlayShutdown();
 

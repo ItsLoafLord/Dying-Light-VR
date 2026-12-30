@@ -14,7 +14,7 @@ struct Section {
 inline constexpr Section sections[] = {
     { "Body fit", false, {
         "comfort_body_lock", "comfort_body_lock_lean_cm", "roomscale_enable",
-        "comfort_body_position_lock", "comfort_body_distance_cm"
+        "comfort_body_position_lock", "comfort_body_distance_cm", "comfort_eye_forward_mm"
     }},
     { "Reach & holsters", false, {
         "comfort_reach_assist_cm", "comfort_free_reach_cm", "comfort_climb_reach_cm",
@@ -23,6 +23,10 @@ inline constexpr Section sections[] = {
     { "Turning", false, {
         "comfort_deadzone_stand_deg", "comfort_deadzone_walk_deg", "comfort_deadzone_sprint_deg",
         "comfort_deadzone_crouch_deg", "comfort_direction_deg"
+    }},
+    { "Desktop viewer", false, {
+        "mirror", "comfort_desktop_viewer", "comfort_desktop_smooth_pct", "comfort_desktop_fov_deg",
+        "comfort_desktop_blur_pct", "comfort_desktop_horizon", "comfort_desktop_wide"
     }},
     { "Turning & movement", true, {
         "comfort_stand_follow_ms", "comfort_walk_follow_ms", "comfort_sprint_follow_ms",

@@ -25,18 +25,20 @@ int main(int argc, char** argv)
     std::string cfg = "roomscale_enable=1\r\n";
     CHECK(advanced && hidden && advanced->type == "bool" && advanced->tab == "comfort");
     CHECK(CurrentValue(*advanced, cfg) == "0" && Visible(*advanced, cfg, rows) && !Visible(*hidden, cfg, rows));
-    for (const char* key : {"comfort_free_reach_cm", "comfort_climb_reach_cm",
+    for (const char* key : {"comfort_eye_forward_mm", "comfort_desktop_viewer", "comfort_desktop_smooth_pct",
+                            "comfort_desktop_fov_deg", "comfort_desktop_blur_pct", "comfort_desktop_horizon",
+                            "comfort_desktop_wide", "comfort_free_reach_cm", "comfort_climb_reach_cm",
                             "comfort_holster_entry_pct", "comfort_holster_dwell_ms"}) {
         const auto* row = FindRow(rows, key);
         CHECK(row && Visible(*row, cfg, rows));
         auto test = ApplyEdits(cfg, rows, {{key,"999"}});
         CHECK(CurrentValue(*row,test) == std::to_string(static_cast<int>(row->hi)));
-        test = ApplyEdits(test, rows, {{key,"-1"}});
-        CHECK(CurrentValue(*row,test) == "0");
+        test = ApplyEdits(test, rows, {{key,row->type == "bool" ? "0" : "-1"}});
+        CHECK(CurrentValue(*row,test) == std::to_string(static_cast<int>(row->lo)));
         test = ApplyEdits(test, rows, {{advanced->key, "1"}, {hidden->key,"23"}});
-        CHECK(Visible(*hidden,test,rows) && Visible(*row,test,rows) && CurrentValue(*row,test) == "0");
+        CHECK(Visible(*hidden,test,rows) && Visible(*row,test,rows) && CurrentValue(*row,test) == std::to_string(static_cast<int>(row->lo)));
         test = ApplyEdits(test, rows, {{advanced->key, "0"}});
-        CHECK(!Visible(*hidden,test,rows) && CurrentValue(*hidden,test) == "23" && CurrentValue(*row,test) == "0");
+        CHECK(!Visible(*hidden,test,rows) && CurrentValue(*hidden,test) == "23" && CurrentValue(*row,test) == std::to_string(static_cast<int>(row->lo)));
     }
     cfg = ApplyEdits(cfg, rows, {{advanced->key,"1"}});
     const auto* direction = FindRow(rows, "comfort_direction_deg");
@@ -56,8 +58,15 @@ int main(int argc, char** argv)
         cfg = ApplyEdits(cfg, rows, {{direction->key, std::to_string(i)}});
         CHECK(CurrentValue(*direction, cfg) == std::to_string(i) && CurrentValue(*straight, cfg) == "15");
     }
-    struct Control { const char* key; const char* value; int high; };
+    struct Control { const char* key; const char* value; int high; int low = 0; };
     const Control controls[] = {
+        {"comfort_eye_forward_mm","15",40,0},
+        {"comfort_desktop_viewer","1",1,0},
+        {"comfort_desktop_smooth_pct","50",100,0},
+        {"comfort_desktop_fov_deg","90",120,50},
+        {"comfort_desktop_blur_pct","0",100,0},
+        {"comfort_desktop_horizon","0",1,0},
+        {"comfort_desktop_wide","1",1,0},
         {"comfort_body_alignment_pct","100",100},
         {"comfort_body_alignment_return_ms","120",250},
         {"comfort_vr_torso","1",1},
@@ -99,11 +108,11 @@ int main(int argc, char** argv)
         CHECK(r && r->tab=="comfort" && r->section=="main" && !r->locked && !r->restart);
         CHECK(r->type == (c.high == 1 ? "bool" : "int"));
         CHECK(Visible(*r, cfg, rows) && CurrentValue(*r,cfg)==c.value);
-        if (c.high > 1) { CHECK(r->lo == 0 && r->hi == c.high); }
+        if (c.high > 1) { CHECK(r->lo == c.low && r->hi == c.high); }
         cfg = ApplyEdits(cfg, rows, {{c.key,std::to_string(c.high)}});
         CHECK(CurrentValue(*r,cfg)==std::to_string(c.high));
-        cfg = ApplyEdits(cfg, rows, {{c.key,"0"}});
-        CHECK(CurrentValue(*r,cfg)=="0");
+        cfg = ApplyEdits(cfg, rows, {{c.key,std::to_string(c.low)}});
+        CHECK(CurrentValue(*r,cfg)==std::to_string(c.low));
     }
     const auto* strafe = FindRow(rows, "comfort_strafe_pct");
     CHECK(strafe && strafe->tab == "comfort" && !strafe->locked && !strafe->restart);
@@ -213,5 +222,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 20 defaults, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 21 eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

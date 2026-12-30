@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import re
 import struct
 import subprocess
 
@@ -11,15 +12,16 @@ binary = (out / 'LibOVRRT64_1.dll').read_bytes()
 schema = (out / 'launcher_schema.json').read_bytes()
 doc = json.loads(schema)
 launcher = 'DyingLightVR_Launcher.exe'
-assert manifest['build'] == '20'
+assert manifest['build'] == '21'
+assert manifest['build20'] == '5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c'
 assert manifest['build19'] == '5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44'
 assert hashlib.sha256(binary).hexdigest() == manifest['layer']
 assert hashlib.sha256(schema).hexdigest() == manifest['schema']
 assert hashlib.md5(binary).hexdigest() == doc['dll_md5']
 assert hashlib.sha256((out / 'Launcher' / launcher).read_bytes()).hexdigest() == manifest['upstream'][launcher]
-assert (out / 'Build20.exe').read_bytes() == Path('Build20.exe').read_bytes()
+assert (out / 'Build21.exe').read_bytes() == Path('Build21.exe').read_bytes()
 
-# Compare Build 19's defaults independently of the profile writer, including
+# Compare Build 20's defaults independently of the profile writer, including
 # the player's crouch and stairs settings which the writer deliberately skips.
 baseline = """
 deadzone_stand_deg=5 deadzone_walk_deg=5 deadzone_sprint_deg=5 deadzone_crouch_deg=12
@@ -32,7 +34,7 @@ early_posture=1 stand_follow_ms=30 walk_follow_ms=60 sprint_follow_ms=60 directi
 straight_deg=15 strafe_pct=100 shared_heading=1 armed_heading=1 down_deg=65 ground_anchor=1
 reuse_neutral=1 eye_anchor=0 camera_gap_ms=80 parkour_ms=150 crouch_blend_ms=100 forward_pct=100
 correction_log=1 motion_trace=0 animation_lock=1 stabilize_pct=100 bob_pct=0 sway_pct=0
-forced_rotation=0 stairs=1
+forced_rotation=0 stairs=1 free_reach_cm=2 climb_reach_cm=2 holster_entry_pct=50 holster_dwell_ms=80
 """
 rows = doc['settings']
 for token in baseline.split():
@@ -40,18 +42,28 @@ for token in baseline.split():
     row, = [r for r in rows if r['key'] == 'comfort_' + key]
     assert str(row['default']) == expected, key
 for key in ['comfort_free_reach_cm', 'comfort_climb_reach_cm',
-            'comfort_holster_entry_pct', 'comfort_holster_dwell_ms']:
+            'comfort_holster_entry_pct', 'comfort_holster_dwell_ms',
+            'comfort_eye_forward_mm', 'comfort_desktop_viewer', 'comfort_desktop_smooth_pct',
+            'comfort_desktop_fov_deg', 'comfort_desktop_blur_pct', 'comfort_desktop_horizon', 'comfort_desktop_wide']:
     row, = [r for r in rows if r['key'] == key]
     assert key.encode() in binary and row['tab'] == 'comfort' and row['section'] == 'main', key
     assert not (row['restart'] or row['locked'] or row.get('show_if')), key
+
+
+# Confirm the WARP test and the installed VR layer use the same shader.
+source = Path('src/ovr2xr/desktop21_gpu.inl').read_text(encoding='utf-8')
+shader, = re.findall(r'R"HLSL\((.*?)\)HLSL"', source, re.S)
+data = shader.encode('utf-8')
+assert data in binary or data.replace(b'\n', b'\r\n') in binary, 'Desktop shader missing from DLL'
 
 # Same source of identity as CoopNetBuildId in coopnet.cpp.
 pe, = struct.unpack_from('<I', binary, 0x3C)
 signature, machine, _, build_id = struct.unpack_from('<4sHHI', binary, pe)
 assert signature == b'PE\0\0' and machine == 0x8664 and build_id
+assert build_id != 0x6B34C291, 'Build 21 must have a distinct pose ID from Build 20'
 stamp = f'{build_id:08X}'
 subprocess.run([str(Path('coopnet_logic.exe').resolve()), stamp], check=True)
-(out / 'Co-op.txt').write_text(f"""Dying Light VR 1.2.7 / Build 20
+(out / 'Co-op.txt').write_text(f"""Dying Light VR 1.2.7 / Build 21
 
 Both players need the 1.2.7 mod data. Start a private online session.
 For a monitor player, use the included 1.2.7 launcher and Launch Flat.
@@ -67,4 +79,4 @@ the custom VR builds differ. Reapply this ZIP after a stock 1.2.7 Repair.
 Matching IDs check the VR layer. Test joining, hand motion and reconnecting
 in game to verify the session. Flat players do not need a VR pose ID.
 """, encoding='ascii')
-print(f"Build 20 verified, {len(baseline.split())} existing defaults, pose ID {stamp}")
+print(f"Build 21 verified, {len(baseline.split())} existing defaults, pose ID {stamp}")

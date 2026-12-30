@@ -53,6 +53,20 @@ for key, default, label, help_text in angles:
                      tab='comfort', section='main', lo=0, hi=40, items=[],
                      restart=False, locked=False, settled=False))
 motion = [
+    ('comfort_eye_forward_mm', 'int', 15, 0, 40, 'Eye forward (mm)',
+     "Move the view horizontally ahead of your torso with Grounded camera active. Reduce near walls. Zero restores the Build 20 eye position."),
+    ('comfort_desktop_viewer', 'bool', 1, 0, 1, 'Stabilized desktop viewer',
+     "Smooth and frame the right eye in the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+    ('comfort_desktop_smooth_pct', 'int', 50, 0, 100, 'Desktop smoothing (%)',
+     "Soften quick head rotations on the monitor. Higher values follow more slowly. Zero follows your head directly."),
+    ('comfort_desktop_fov_deg', 'int', 90, 50, 120, 'Desktop horizontal FOV (degrees)',
+     "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
+    ('comfort_desktop_blur_pct', 'int', 0, 0, 100, 'Desktop motion blur (%)',
+     "Blur the edges of the desktop picture during turns. The center stays clear. Zero switches blur off and reduces GPU work."),
+    ('comfort_desktop_horizon', 'bool', 0, 0, 1, 'Level desktop horizon',
+     "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
+    ('comfort_desktop_wide', 'bool', 1, 0, 1, 'Desktop 16:9 framing',
+     "Fit a widescreen picture inside the existing game window. Adds black bars as needed. Off fills the window."),
     ('comfort_body_lock', 'bool', 1, 0, 1, 'Body Lock',
      "Keep your character in place when you step in real life. Stick movement, turning and crouching still work. Turn off and return to center to resume your saved Roomscale setting."),
     ('comfort_body_lock_lean_cm', 'int', 0, 0, 25, 'Body Lock lean limit (cm)',
@@ -178,6 +192,9 @@ room, = [r for r in doc['settings'] if r['key'] == 'roomscale_enable']
 room.update(show_if={'comfort_body_lock': 0},
             help='Real steps move your character. With this off, your view eases back to center during stick movement. Body Lock also stops that pull.')
 by_key['roomscale_enable'] = room
+mirror, = [r for r in doc['settings'] if r['key'] == 'mirror']
+mirror.update(tab='comfort', section='main', help='Show the right eye in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop.')
+by_key['mirror'] = mirror
 rows = [by_key.pop('overlay_advanced')]
 groups = Path('src/ovr2xr/comfort_groups.h').read_text(encoding='utf-8')
 for advanced, keys in re.findall(r'\{\s*"[^"]+",\s*(true|false),\s*\{([^}]+)\}', groups):
@@ -189,7 +206,7 @@ for advanced, keys in re.findall(r'\{\s*"[^"]+",\s*(true|false),\s*\{([^}]+)\}',
         rows.append(row)
 if by_key:
     raise ValueError('Missing from VR Comfort groups: ' + ', '.join(by_key))
-removed = {'overlay_advanced', 'roomscale_enable',
+removed = {'overlay_advanced', 'roomscale_enable', 'mirror',
            'comfort_turn_mode', 'comfort_snap_angle', 'comfort_snap_repeat_ms',
            'comfort_body_follows_head', 'vr_turn', 'vr_decouple_move', 'vr_decouple_max_deg'}
 for r in doc['settings']:
@@ -202,7 +219,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build20.exe', out)
+shutil.copy2('Build21.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -214,7 +231,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='20', upstream=pins,
+manifest = dict(build='21', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -236,6 +253,7 @@ manifest = dict(build='20', upstream=pins,
                 build17='4adc4b9afc6704a93d95ae95f5fb0b4cebcdb482364719f3afa25bc67e2068e5',
                 build18='e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604',
                 build19='5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44',
+                build20='5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

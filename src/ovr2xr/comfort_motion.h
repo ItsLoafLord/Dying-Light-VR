@@ -20,6 +20,7 @@ struct Settings {
     int bodySidePct = 100;
     int bodyDepthPct = 100;
     int bodyDistanceCm = 18;
+    int eyeForwardMm = 15;
     int bodyReturnMs = 120;
     int spineSharePct = 65;
     int chestStabilityMs = 80;

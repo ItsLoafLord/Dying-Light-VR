@@ -1,18 +1,18 @@
 ![Dying Light VR](assets/branding/banner.png)
-# Dying Light VR 1.2.7 · Physical Turning · Build 20
+# Dying Light VR 1.2.7 · Physical Turning · Build 21
 
-An unofficial Windows x64 fork of [bymodify-ux's Dying Light VR 1.2.7](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7). Turn physically and use the stick to move. Body Lock keeps real steps from moving your character. Build 20 keeps Build 19's camera, movement and crouch recovery.
+An unofficial Windows x64 fork of [bymodify-ux's Dying Light VR 1.2.7](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7). Turn physically and use the stick to move. Body Lock keeps real steps from moving your character. Build 21 moves the view 15 mm forward during regular play and adds a stabilized desktop viewer in the main game window. Adjust both in **VR Comfort**. Movement, body centering and crouch recovery keep their Build 20 settings.
 
 ## Install or upgrade
 
-1. Open [Windows builds on GitHub Actions](https://github.com/ItsLoafLord/Dying-Light-VR/actions/workflows/physical-turning.yml?query=branch%3Aloaf%2F1.2.7-physical-turning). Sign in, select a successful Build 20 run and download **DyingLightVR-1.2.7-Build20-Win64** under Artifacts.
-2. Extract the whole ZIP outside the game and Program Files. Open **Build20.exe**. For a new install, select **Set up 1.2.7**, install through the bundled launcher and launch in VR once.
-3. Close the game and launcher in VR mode. Select **Apply Build 20** and point it to **DyingLightGame.exe**. Leave **Use Build 20 VR Comfort defaults** unchecked to keep your settings.
-4. Select **Open launcher** and **Launch in VR**. The launcher may report a changed DLL. Skip **Repair** and **Update**. If you already ran a 1.2.7 Repair, close the launcher and apply Build 20 again.
+1. Open [Windows builds on GitHub Actions](https://github.com/ItsLoafLord/Dying-Light-VR/actions/workflows/physical-turning.yml?query=branch%3Aloaf%2F1.2.7-physical-turning). Sign in, select a successful Build 21 run and download **DyingLightVR-1.2.7-Build21-Win64** under Artifacts.
+2. Extract the whole ZIP outside the game and Program Files. Open **Build21.exe**. For a new install, select **Set up 1.2.7**, install through the bundled launcher and launch in VR once.
+3. Close the game and launcher in VR mode. Select **Apply Build 21** and point it to **DyingLightGame.exe**. Leave **Use Build 21 VR Comfort defaults** unchecked to keep your settings.
+4. Select **Open launcher** and **Launch in VR**. The launcher may report a changed DLL. Skip **Repair** and **Update**. If you already ran a 1.2.7 Repair, close the launcher and apply Build 21 again.
 
 For co-op, both players need the 1.2.7 mod data. A monitor player can use **Launch Flat** with the bundled launcher. Two VR players should use the same ZIP for matching pose builds.
 
-See the [VR Comfort settings](physical/README.md#vr-comfort), [hand adjustments](physical/README.md#new-in-build-20) and [installation, recovery and rollback instructions](physical/README.md#install-or-upgrade). Steam and Epic are supported. GOG and pirated versions are unsupported.
+See the [VR Comfort settings](physical/README.md#vr-comfort), [desktop viewer and eye clearance](physical/README.md#new-in-build-21), [hand adjustments](physical/README.md#reach-and-holsters) and [installation, recovery and rollback instructions](physical/README.md#install-or-upgrade). Steam and Epic are supported. GOG and pirated versions are unsupported.
 
 ## Original project credits
 
@@ -181,7 +181,7 @@ The two mod DLLs (`LibOVRRT64_1.dll`, `xinput1_3.dll`) and the launcher land in 
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-The original project signs `DyingLightVR_Launcher.exe`. This fork bundles the original 1.2.7 launcher unchanged. The custom VR DLL and `Build20.exe` are unsigned. The roles below refer to the original project.
+The original project signs `DyingLightVR_Launcher.exe`. This fork bundles the original 1.2.7 launcher unchanged. The custom VR DLL and `Build21.exe` are unsigned. The roles below refer to the original project.
 
 - Committer and reviewer: [bymodify-ux](https://github.com/bymodify-ux)
 - Approver: [bymodify-ux](https://github.com/bymodify-ux)

@@ -84,6 +84,7 @@
 #include "headpose.h"
 #include "headfollow_logic.h"   // ReportedHeadPosForFold - SPEC-HEAD-POSITION-FOLD-2026-10-19
 #include "comfort_motion.h"
+#include "desktop21.h"
 #include "recentre_logic.h"     // recentre absorb - D-253
 #include "centre_logic.h"       // centre on the head at session start / headset back on - D-284
 #include "roomscale_logic.h"    // the roomscale-off drift bleed (BleedStep, StickMoving) - plan 2026-10-27 Task 6
@@ -1712,6 +1713,8 @@ const Setting kSettings[] = {
           "Forward/back centering (%)", "VR Comfort", "With Body Position Lock on, 100% holds the selected chest distance. Zero keeps the original forward and backward movement."),
     S_INT("comfort_body_distance_cm", dlvr::physical::tuning.bodyDistanceCm, 0, 25,
           "Chest distance (cm)", "VR Comfort", "Set how far behind your eyes the chest sits with Body Position Lock. Increase this distance if the jacket fills your view. Zero targets the eye line."),
+    S_INT("comfort_eye_forward_mm", dlvr::physical::tuning.eyeForwardMm, 0, 40,
+          "Eye forward (mm)", "VR Comfort", "Move the view horizontally ahead of your torso with Grounded camera active. Reduce near walls. Zero restores the Build 20 eye position."),
     S_INT("comfort_body_return_ms", dlvr::physical::tuning.bodyReturnMs, 0, 500,
           "Position lock recovery (ms)", "VR Comfort", "Ease back into Body Position Lock after a crouch, slide, climb or other interruption. Zero removes only this delay. Body alignment recovery and Grounded camera transitions still apply."),
     S_INT("comfort_spine_share_pct", dlvr::physical::tuning.spineSharePct, 0, 100,
@@ -1923,9 +1926,19 @@ const Setting kSettings[] = {
     // Desktop mirror (deskmirror.cpp; Jay 2026-11-14: "Add a toggle for the mirror in VR Comfort"; trace 20261114_1110). Live: read
     // every submit. Was group "Timing" (hidden tab in BETA, its text stripped).
     S_BOOL("mirror", g_mirror, "Desktop mirror", "VR Comfort",
-           "Show the right eye's picture - what the headset is given - in the desktop window, cropped to the "
-           "window's shape, refreshed at most 60 times a second. Wrist HUD and other headset add-ons are not "
-           "in it. Off: the window only shows a picture behind the mod menu while the menu is open."),
+           "Show the right eye in the game window at up to 60 frames per second. Off keeps only the mod menu backdrop."),
+    S_BOOL("comfort_desktop_viewer", dlvr::desktop21::tuning.enabled,
+          "Stabilized desktop viewer", "VR Comfort", "Smooth and frame the right eye in the main game window. Requires Desktop mirror. Off restores the original mirror. Menus use the original view."),
+    S_INT("comfort_desktop_smooth_pct", dlvr::desktop21::tuning.smoothPct, 0, 100,
+          "Desktop smoothing (%)", "VR Comfort", "Soften quick head rotations on the monitor. Higher values follow more slowly. Zero follows your head directly."),
+    S_INT("comfort_desktop_fov_deg", dlvr::desktop21::tuning.fovDeg, 50, 120,
+          "Desktop horizontal FOV (degrees)", "VR Comfort", "Set the requested viewing angle on the monitor. The viewer narrows it when needed to stay inside the rendered eye."),
+    S_INT("comfort_desktop_blur_pct", dlvr::desktop21::tuning.blurPct, 0, 100,
+          "Desktop motion blur (%)", "VR Comfort", "Blur the edges of the desktop picture during turns. The center stays clear. Zero switches blur off and reduces GPU work."),
+    S_BOOL("comfort_desktop_horizon", dlvr::desktop21::tuning.horizon,
+          "Level desktop horizon", "VR Comfort", "Reduce head tilt on the monitor when the eye image has enough room. Leave off to show natural head tilt."),
+    S_BOOL("comfort_desktop_wide", dlvr::desktop21::tuning.wide,
+          "Desktop 16:9 framing", "VR Comfort", "Fit a widescreen picture inside the existing game window. Adds black bars as needed. Off fills the window."),
     S_ENUM("calib_posture", dlvr::CalibPosture, "I play (calibration)", "VR Comfort",
            "Standing or seated - asked first by the calibration screen ('Calibrate my arms' at the top of the menu), which saves "
            "your answer here. The seated poses are not built yet, so the screen asks you to stand either way.",
@@ -8943,7 +8956,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME20] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME21] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }
@@ -11421,7 +11434,34 @@ ovr_SubmitFrame(ovrSession session, long long frameIndex,
                                                         : ((mc->acquired && mc->index < mc->images.size()) ? mc->images[mc->index].texture
                                                                                                            : nullptr);
                     const int vr[4] = { viewport[msrc].Pos.x, viewport[msrc].Pos.y, viewport[msrc].Size.w, viewport[msrc].Size.h };
-                    if (::dlvr::deskmirror::Draw(s->device, s->mirrors[0]->tex, shown, ToDxgi(mc->desc.Format), vr, msrc, why)) {
+                    // Use the orientation paired to the pixels, including the prior
+                    // source of an unreconstructed AFW eye. Never feed this filtered
+                    // view back into projection, controller tracking or the camera.
+                    constexpr int view = ::dlvr::deskmirror::kMirrorView;
+                    ::dlvr::desktop21::Quat mirrorQ{};
+                    bool held = false;
+                    bool useViewer = why == 1 && ::dlvr::desktop21::tuning.enabled && s->posesValid &&
+                                     !OverlayVisible() && !::dlvr::CalibScreenActive() &&
+                                     ::dlvr::uipin::MenuState() == 0 && !::dlvr::uipin::GamePausedForMenu();
+                    if (useViewer) {
+                        XrQuaternionf value = s->views[view].pose.orientation;
+                        if (g_useRenderPose && renderPose) {
+                            value = ToXr(renderPose[msrc]).orientation;
+                        } else if (declareRendered) {
+                            const float* mq = renderedQ;
+                            held = (msrc == afwSkip && !afwRebuilt);
+                            if (held) {
+                                if (s_afwQSub[msrc] == s_afwSub - 1) { mq = s_afwQ[msrc]; }
+                                else { useViewer = false; }
+                            }
+                            const auto& v0 = s->views[0].pose.orientation;
+                            value = QuatMul({mq[0], mq[1], mq[2], mq[3]},
+                                            QuatMul({-v0.x, -v0.y, -v0.z, v0.w}, value));
+                        }
+                        mirrorQ = {value.x, value.y, value.z, value.w};
+                    }
+                    if (::dlvr::deskmirror::Draw(s->device, s->mirrors[0]->tex, shown, ToDxgi(mc->desc.Format),
+                                                  vr, msrc, why, useViewer ? &mirrorQ : nullptr, held)) {
                         mirrorRefreshed = true;
                     }
                 }
