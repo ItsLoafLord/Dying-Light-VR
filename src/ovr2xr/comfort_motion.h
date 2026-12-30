@@ -16,6 +16,11 @@ struct Settings {
     int torsoTwistDeg = 35;
     bool torsoUpright = true;
     bool torsoGrabLock = true;
+    int spineSharePct = 65;
+    int chestStabilityMs = 80;
+    int jumpBlendMs = 120;
+    int reachAssistCm = 4;
+    bool elbowStability = true;
     bool directPelvis = true;
     int hipCenterPct = 100;
     int chestClearanceCm = 18;

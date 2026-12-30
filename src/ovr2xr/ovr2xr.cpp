@@ -1704,6 +1704,16 @@ const Setting kSettings[] = {
           "Upright torso stabilization", "VR Comfort", "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
     S_BOOL("comfort_torso_grab_lock", dlvr::physical::tuning.torsoGrabLock,
           "Lock torso during fixed grabs", "VR Comfort", "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
+    S_INT("comfort_spine_share_pct", dlvr::physical::tuning.spineSharePct, 0, 100,
+          "Spine rotation sharing (%)", "VR Comfort", "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
+    S_INT("comfort_chest_stability_ms", dlvr::physical::tuning.chestStabilityMs, 0, 250,
+          "Chest position stability (ms)", "VR Comfort", "Steady the jacket while looking down, including in a crouch. Larger values slow the return. Zero uses the previous standing fit. Requires Independent VR torso and Chest clearance."),
+    S_INT("comfort_jump_blend_ms", dlvr::physical::tuning.jumpBlendMs, 0, 300,
+          "Jump takeoff blend (ms)", "VR Comfort", "Ease the visible torso out on ordinary jumps. Body alignment recovery controls landing. Zero hands off immediately. Vaults, kicks and grabs keep their own animations."),
+    S_INT("comfort_reach_assist_cm", dlvr::physical::tuning.reachAssistCm, 0, 10,
+          "Weapon shoulder reach (cm)", "VR Comfort", "Let the shoulder follow a one-handed weapon at full reach with calibrated arm fit and Independent VR torso. The larger of this and Rigging shoulder follow applies. Zero keeps only your Rigging setting."),
+    S_BOOL("comfort_elbow_stability", dlvr::physical::tuning.elbowStability,
+          "Steady weapon elbow", "VR Comfort", "Reduce large elbow turns that barely improve clearance near full extension. Requires Independent VR torso and calibrated one-handed weapon reach."),
     S_BOOL("comfort_direct_pelvis", dlvr::physical::tuning.directPelvis,
            "Direct pelvis follow", "VR Comfort", "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
     S_INT("comfort_hip_center_pct", dlvr::physical::tuning.hipCenterPct, 0, 100,
@@ -8915,7 +8925,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME16] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME17] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

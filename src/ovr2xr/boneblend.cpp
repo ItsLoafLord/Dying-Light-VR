@@ -18,6 +18,7 @@
 #include "../common/log.h"
 #include "aimhook.h"      // FireAimFromBarrel - gates PublishBarrelBore
 #include "armfit.h"       // ArmFitWanted / ArmFitNote - the arm calibration (SPEC-ARM-FIT stage 1)
+#include "arm17.h"
 #include "calibraw_logic.h"   // kRestAuthored - HandPostForSide's main-menu rest (trace 20261116_1126)
 #include "bodygrab.h"     // BodyGrabTick - grab bodies by hand, driven from HookTail (plan 2026-10-23-body-grab Task 3)
 #include "camogesture.h"  // CamoGestureTick - the camouflage gesture, right after BodyGrabTick (plan 2026-11-07-camouflage-gesture)
@@ -57,6 +58,7 @@
 #include "ground_anchor.h"
 #include "body_alignment.h"
 #include "torso_pose.h"
+#include "jump17.h"
 #include "pelvisturn.h"
 #include "overlay.h"
 #include "calibscreen.h"
@@ -5762,6 +5764,7 @@ struct TrackingAnchor {
     LONG sequence = 0;
     float spine[12]{};
     float armYawDelta = 0; // corrected shoulder frame only, radians
+    float freeTorso = 0;   // visual weight on a verified, unrestrained VR torso
 };
 bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original = nullptr);
 
@@ -10152,6 +10155,8 @@ void HandGapNote(int side, float gapM, int why)
 
 }  // namespace
 
+namespace playertail::itemrel { bool IsCurrentSingleWeapon(bool left); }
+
 bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
 {
     // [PLAYERLIVE] (rig_player_live_guard): BEFORE anything reads the model. The solve calls the engine's accessors
@@ -13579,29 +13584,24 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
     // upper arm's translation at the four restore sites (UpperRestoreVector). Only where those writes run (rig_restore_e48_len
     // R / rig_restore_left_len L, the rest latched), so the solve's S and the drawn shoulder never part. Off / not calibrated /
     // inside the reach: the offset is published as off and S is untouched. COST: a length and a compare per solve.
-    {
-        // S must be REBUILT from the latched offset (rig_stable_shoulder + rig_shoulder_freeze_dir), never read back from the
-        // drawn upper arm - which already carries last solve's follow offset and would double it.
-        const bool restoreOn = (aidx == 0 ? RigRestoreE48Len : RigRestoreLeftLen) && g_haveUpperRest[aidx] &&
-                               RigStableShoulder && RigShoulderFreezeDir;
-        float follow = 0.0f, loc[3] = { 0.0f, 0.0f, 0.0f };
-        const float capM = RigArmFitFollowCm * 0.01f;
-        if (armFit && capM > 1e-4f && restoreOn) {
-            const float fv[3] = { T[0]-S[0], T[1]-S[1], T[2]-S[2] };
-            const float fr = VecLen(fv[0], fv[1], fv[2]);
-            const float excess = fr - (armU + armF);
-            if (fr > 1e-4f && excess > 0.0f) {
-                follow = (excess < capM) ? excess : capM;
-                const float dw[3] = { fv[0] / fr * follow, fv[1] / fr * follow, fv[2] / fr * follow };
-                S[0] += dw[0]; S[1] += dw[1]; S[2] += dw[2];
-                // world -> clavicle local: the basis is in the columns of clavUsed (mtx34 row-major), unit (INV-39).
-                for (int c = 0; c < 3; ++c) {
-                    loc[c] = clavUsed[0*4 + c] * dw[0] + clavUsed[1*4 + c] * dw[1] + clavUsed[2*4 + c] * dw[2];
-                }
-            }
+    // Rebuild S from the latched offset, never last solve's moved shoulder.
+    const bool restoreOn = (aidx == 0 ? RigRestoreE48Len : RigRestoreLeftLen) && g_haveUpperRest[aidx] &&
+                           RigStableShoulder && RigShoulderFreezeDir;
+    float shoulderFollow = 0.f, shoulderLocal[3]{};
+    const float manualCap = RigArmFitFollowCm * .01f;
+    auto slideShoulder = [&](float cap) {
+        if (!armFit || !restoreOn || !(cap > 1.e-4f)) { return; }
+        float dw[3];
+        const float step = arm17::Slide(S,T,armU+armF,cap,dw);
+        if (!(step > 0.f)) { return; }
+        shoulderFollow += step;
+        for (int c=0; c<3; ++c) {
+            S[c] += dw[c];
+            // World to clavicle local, using the unit basis in the columns (INV-39).
+            shoulderLocal[c] += clavUsed[c]*dw[0]+clavUsed[4+c]*dw[1]+clavUsed[8+c]*dw[2];
         }
-        ArmFitShoulderPublish(aidx, loc, follow, capM);
-    }
+    };
+    slideShoulder(manualCap);
 
     // [LOADBEARING: hand_collision] the live-enemy hand stop (handcoll.cpp, spec 2026-10-30-live-enemy-hand-collision-design): with
     // an EMPTY hand the fingertip (T + wristBack + 6 cm along handAxis) stops where S -> fingertip first enters an enemy shape, and T
@@ -13644,6 +13644,21 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
             GunShapeMagStop(aidx, handBasisW, gsHolder, T);
         }
     }
+
+    // Leave contacts, held objects and all pin blends in control of their targets.
+    // Only the free weapon arm can extend the manual allowance, after collisions.
+    const int grabSide = side.isLeft ? 0 : 1;
+    const bool weaponFit = armFrame && original->freeTorso > 0.f && armFit && haveRealHand &&
+        (physical::tuning.reachAssistCm > 0 || physical::tuning.elbowStability) &&
+        !pinned && !caPin && !handPin && !bgPinned && bowPinT == 0.f && rlPinT == 0.f &&
+        T[0] == hgT0[0] && T[1] == hgT0[1] && T[2] == hgT0[2] &&
+        !TwoHandGripping() && !ScLeftIsBow() && !ReloadLockOn() && !ReloadWithholdsR2() &&
+        !BodyGrabHandActive(grabSide) && !PushGrabHandActive(grabSide) && !ArmFitWanted() &&
+        playertail::itemrel::IsCurrentSingleWeapon(side.isLeft);
+    const float armGain = weaponFit ? original->freeTorso : 0.f;
+    const float totalCap = arm17::FollowCap(manualCap, physical::tuning.reachAssistCm, armGain);
+    if (totalCap > manualCap && RigRestoreUpperDir) { slideShoulder(totalCap - shoulderFollow); }
+    ArmFitShoulderPublish(aidx, shoulderLocal, shoulderFollow, totalCap);
 
     float v[3] = { T[0]-S[0], T[1]-S[1], T[2]-S[2] };
     float d = VecLen(v[0], v[1], v[2]);
@@ -14845,7 +14860,10 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
             const float efOut0 = e0[0]*efOutAx[0] + e0[2]*efOutAx[2];
             const float efD0 = efCamOk ? VecLen(S[0] + e0[0] - efCam[0], S[1] + e0[1] - efCam[1], S[2] + e0[2] - efCam[2]) : -1.0f;
             float efD = -1.0f, efOut = 0.0f;
-            const float efTurn = elbowreal::ElbowClearTurnDeg(S, U, dir, armU, efCam, efFaceUse, efOutAx, efInMin, efInOn, &efD, &efOut);
+            const float turnCost = physical::tuning.elbowStability && !uaHeld && !RigElbowBodyTracking ?
+                arm17::ElbowCost(dc,armU+armF,armGain) : 0.f;
+            const float efTurn = elbowreal::ElbowClearTurnDeg(S, U, dir, armU, efCam, efFaceUse, efOutAx,
+                                                             efInMin, efInOn, &efD, &efOut, turnCost);
             if (efTurn != 0.0f) {
                 float u2[3], a2[3];
                 elbowreal::TurnAbout(U, dir, efTurn, u2);
@@ -14882,7 +14900,8 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
                         "turn %lld",
                         side.isLeft ? "L" : "R", efWhy, static_cast<double>(efD0), static_cast<double>(efOut0), static_cast<double>(efFaceUse),
                         static_cast<double>(elbowreal::kElbowInMaxM), static_cast<double>(efTurn), static_cast<double>(efD),
-                        static_cast<double>(efOut), efNoClear ? " (NO turn clears both - the least shortfall taken)" : "",
+                        static_cast<double>(efOut), efNoClear ? (turnCost > 0.f ? " (NO turn clears both - stable fallback)" :
+                            " (NO turn clears both - the least shortfall taken)") : "",
                         static_cast<double>(epShortW), uaHeld ? "ON" : "off", static_cast<double>(d), s_efEval[aidx], s_efAct[aidx],
                         s_efHeldAct[aidx], s_efNoClear[aidx]);
                 }
@@ -18137,6 +18156,19 @@ RhHold          g_rh[2] = {};
 // run on the player update (HookCorrectItem / HookTail). -1 = not read for this item.
 uintptr_t       g_rhTypeItem = 0, g_rhTypeInv = 0;
 int             g_rhType = -1;
+bool            g_rhSingle = false;
+
+// Only called by the local player's tail solve, on the same thread that
+// cached this type. Item identity includes the inventory handle on swaps.
+bool IsCurrentSingleWeapon(bool left)
+{
+    if (!g_rhSingle || !g_rhTypeInv || left != WeaponHandLeft()) { return false; }
+    const auto entity = BoneProbeCapturedEntity();
+    if (!entity || SafeReadPtr(entity + 0x1028)) { return false; }
+    const auto item = SafeReadPtr(entity + 0x1020);
+    return item && item == g_rhTypeItem && HeldItemInventoryItem(item) == g_rhTypeInv;
+}
+
 volatile LONG   g_rhMoving = 0;
 float           g_rhSpeed  = 0.0f;
 float           g_rhPrev[3] = {};
@@ -19689,6 +19721,8 @@ struct Aim {
 };
 struct Trace {
     const char* reason = "inactive";
+    float sharedDeg = 0, chestDamping = 0;
+    bool jumping = false;
     float before = 0, applied = 0, target = 0, gain = 0;
     bool contactMatched = false, independent = false;
     float headTarget = 0, bodyTarget = 0, spineTwist = 0, hipAssist = 0, uprightDeg = 0, armDelta = 0;
@@ -20014,6 +20048,8 @@ void ItemCtlPlace(void* ent)
                 itemrel::g_rhTypeItem = item;
                 itemrel::g_rhTypeInv  = inv;
                 itemrel::g_rhType     = typeOk ? itemType : -1;
+                itemrel::g_rhSingle   = typeOk && arm17::SingleWeapon(itemType) &&
+                                        descOk && !descTwo && vok && !two;
                 // [LOADBEARING: rig_throwable_body_hold] INV-655: a pump-type shotgun (stands in the 4 s PA idle loop that moves the
                 // eye bone) - the same mesh read, once per item. Not one = 0, so the previous pump's pointer never lingers.
                 {
@@ -34732,7 +34768,7 @@ static void CorrectionLogTick()
     const auto now = GetTickCount64();
     if (!w.next) { w.next = now + 5000; }
     if (now >= w.next) {
-        LOG("[CORRECTION16_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
+        LOG("[CORRECTION17_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
             w.ticks,w.reused,w.early,w.hips,w.chest,w.direct,w.events);
         w.ticks = w.reused = w.early = w.hips = w.chest = w.direct = w.events = 0;
         w.next = now + 5000;
@@ -34743,15 +34779,15 @@ static void CorrectionLogTick()
     w.hips += hip;
     w.chest += chest;
     w.direct += direct;
-    const unsigned flags = hip | (chest<<1) | (direct<<2) | (yaw<<3) | (tr.fit<<4) | (tr.currentHead<<5);
+    const unsigned flags = hip | (chest<<1) | (direct<<2) | (yaw<<3) | (tr.fit<<4) | (tr.currentHead<<5) | (body.jumping<<6);
     if (w.mode == tr.mode && w.source == tr.source && w.phase == tr.phase &&
         w.body == body.reason && w.flags == flags) { return; }
     w.mode = tr.mode; w.source = tr.source; w.phase = tr.phase; w.body = body.reason; w.flags = flags;
     ++w.events;
-    LOG("[CORRECTION16] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
-        "body=%s yaw=%d direct=%d hips=%d chest=%d clearanceMm=%.2f",
+    LOG("[CORRECTION17] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
+        "body=%s yaw=%d direct=%d hips=%d chest=%d clearanceMm=%.2f jump=%d gain=%.3f sharedDeg=%.2f dampMm=%.2f",
         camyaw::follow::g_motionTick,tr.mode,tr.source,tr.phase,tr.weight,tr.currentHead,tr.fit,
-        body.reason,yaw,direct,hip,chest,1000.f*body.clearance);
+        body.reason,yaw,direct,hip,chest,1000.f*body.clearance,body.jumping,body.gain,body.sharedDeg,1000.f*body.chestDamping);
 }
 
 void MotionTraceTick()
@@ -34769,9 +34805,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION16] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION17] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
-            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME16 in ms");
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME17 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34824,7 +34860,7 @@ void MotionTraceTick()
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION16] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION17] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
@@ -34836,7 +34872,7 @@ void MotionTraceTick()
         "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f "
         "pelvisCalls=%u pelvisAllowed=%u pelvisDirect=%u centerX=%.4f centerZ=%.4f bend=%.2f pelvisYawValid=%d pelvisYaw=%.2f "
         "source=%s phase=%s currentHead=%d fit=%d fitGain=%.3f clearanceMm=%.2f "
-        "torso=%d headTarget=%.2f bodyTarget=%.2f spineTwist=%.2f hipAssist=%.2f uprightDeg=%.2f armDelta=%.2f",
+        "torso=%d headTarget=%.2f bodyTarget=%.2f spineTwist=%.2f hipAssist=%.2f uprightDeg=%.2f armDelta=%.2f jump=%d sharedDeg=%.2f dampMm=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34855,7 +34891,8 @@ void MotionTraceTick()
         alignTrace.centerX,alignTrace.centerZ,alignTrace.bend,pelvisYawValid ? 1 : 0,pelvisYaw,
         tr.source,tr.phase,tr.currentHead,tr.fit,tr.fitGain,1000.f*alignTrace.clearance,
         alignTrace.independent ? 1 : 0,alignTrace.headTarget,alignTrace.bodyTarget,alignTrace.spineTwist,
-        alignTrace.hipAssist,alignTrace.uprightDeg,alignTrace.armDelta);
+        alignTrace.hipAssist,alignTrace.uprightDeg,alignTrace.armDelta,
+        alignTrace.jumping,alignTrace.sharedDeg,1000.f*alignTrace.chestDamping);
 }
 } // namespace playertail
 
@@ -35038,8 +35075,15 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         correction = state.update(s, cfg);
         if (!state.last.player || state.paused) { stopped(); return; }
     }
-    const float fitWeight = grounded ? anchor.fitWeight(cfg,s,fresh) : 0.f;
-    const bool fit = fitWeight > 0 && duck < 1 &&
+    // The visual skeleton may finish a jump handoff using the same live
+    // eye sample. Never extend the camera lock or reuse a stale eye.
+    const bool jumpFit = grounded && fresh && cfg.vrTorso && cfg.jumpBlendMs > 0 &&
+        jump17::FreeJump(playertail::itemrel::g_rhJumpType) && anchor.active() && anchor.motion.last.player;
+    const float fitWeight = jumpFit && !anchor.confirmed ? anchor.weight :
+                            grounded ? anchor.fitWeight(cfg,s,fresh) : 0.f;
+    const bool crouchFit = cfg.vrTorso && cfg.chestStabilityMs > 0 && cfg.chestClearanceCm > 0 &&
+                           playertail::visiblebody::aim.column == 1;
+    const bool fit = fitWeight > 0 && (duck < 1 || crouchFit) &&
         ComfortBodyLock && ComfortBodyLockLeanCm == 0 && cfg.alignmentPct > 0 &&
         (cfg.chestClearanceCm > 0 || cfg.hipCenterPct > 0);
     float view[3]{};
@@ -35107,13 +35151,15 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     }
     // Both eye writes precede the body solve. Publish only the last
     // validated result, independently of optional movement diagnostics.
-    if (grounded && anchor.active() && s.uncertainWalk && anchor.confirmed && anchor.weight > 0) {
+    if (grounded && anchor.active() && s.uncertainWalk && (anchor.confirmed || jumpFit) && anchor.weight > 0) {
         playertail::visiblebody::contact = {s.player,s.vis,s.walk,s.body,s.tick,anchor.weight};
     }
     if (fit) {
         auto& p = playertail::visiblebody::posture;
         const auto q = LastReportedHead();
-        const float poseWeight = fitWeight * physical::Percent(cfg.strength) * (1-duck);
+        // Preserve part of the clearance while crouching without adding
+        // any hip translation or changing the game's crouch height.
+        const float poseWeight = fitWeight * physical::Percent(cfg.strength) * p.crouchWeight(duck,crouchFit);
         g_groundTrace.fitGain = poseWeight;
         g_groundTrace.fit = true;
         p.contact = {s.player,s.vis,s.walk,s.body,s.tick,poseWeight};

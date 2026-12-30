@@ -31,6 +31,9 @@ struct Rig {
         }
         id[ba::Hips] = E6(1);
         id[ba::Spine] = E6(2);
+        id[ba::Lower] = E6(3);
+        id[ba::Middle] = E6(4);
+        id[ba::Upper] = E6(5);
         id[ba::Chest] = E6(6);
         id[ba::Neck] = E6(37);
         id[ba::Eye] = E6(8);
@@ -62,8 +65,9 @@ struct Rig {
 Rig rig;
 ba::Contact contact;
 ba::Posture posture;
-ba::Continuity continuity;
+jump17::Continuity continuity;
 torso::Filter headingFilter;
+ba::ChestFilter chestFilter;
 
 // Never undo an intervening animation or carry a pose across character
 // generations. Restore before the engine reads any locals for the next eye.
@@ -75,7 +79,7 @@ void Begin(void* ent)
     contact = {};
     posture = {};
     if (!rig.model) { return; }
-    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; headingFilter = {}; return; }
+    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; headingFilter = {}; chestFilter = {}; return; }
     if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
     if (!rig.edits.restore([](int i,float* m) { return rig.read(i,m); },
                            [](int i,const float* m) { return rig.write(i,m); })) {
@@ -83,7 +87,7 @@ void Begin(void* ent)
     }
 }
 
-const char* Blocked(void* ent, uintptr_t& owner, bool* stationary = nullptr)
+const char* Blocked(void* ent, uintptr_t& owner, bool* stationary = nullptr, bool* jump = nullptr)
 {
     namespace follow = camyaw::follow;
     if (!aim.model || !aim.owner) { return "reference"; }
@@ -109,7 +113,12 @@ const char* Blocked(void* ent, uintptr_t& owner, bool* stationary = nullptr)
     if (stationary) { *stationary = allowTwist; }
     const bool returning = follow::g_cf.catchingUp;
     const bool climbing = RigClimbStateBlocked() || ClimbOwnsArms() || ClimbActive() || itemrel::g_climbOn;
-    const bool special = itemrel::RhDefOn() || itemrel::RhVaultOn() || itemrel::g_rhReaction >= 0 ||
+    // Only the post-animation visual pass requests a blend. DirectPelvis
+    // still yields immediately on every jump, as do all fixed holds.
+    const bool blend = jump17::BlendAllowed(itemrel::g_rhJumpType,cfg.jumpBlendMs,jump != nullptr,
+                                            cfg.vrTorso && aim.column == 1,fixed);
+    if (jump) { *jump = blend; }
+    const bool special = itemrel::RhDefOn() || (itemrel::RhVaultOn() && !blend) || itemrel::g_rhReaction >= 0 ||
                          itemrel::g_repairOn || BreakoutPlayerGrabbed() || CamHookLocalInVehicle();
     const bool menu = uipin::GameMenuOpen() || CalibScreenActive() || OverlayVisible();
     if (!ba::Allowed(allowTwist || ComfortOnFoot(),fixed && !allowTwist,returning,climbing,special,menu)) {
@@ -138,14 +147,16 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     // Commit the next weight only if the pose is verified or already aligned.
     auto next = continuity;
     continuity = {};
+    auto chest = chestFilter;
+    chestFilter = {};
     auto filter = headingFilter;
     headingFilter = {};
     const auto& cfg = physical::tuning;
     const int pct = cfg.alignmentPct;
     if (pct <= 0) { return "off"; }
     uintptr_t owner = 0;
-    bool stationary = false;
-    if (const auto reason = Blocked(ent,owner,&stationary)) { return reason; }
+    bool stationary = false, jumping = false;
+    if (const auto reason = Blocked(ent,owner,&stationary,&jumping)) { return reason; }
     const auto& frame = follow::g_torsoFrame;
     const bool independent = cfg.vrTorso && aim.column == 1;
     if (independent && (!frame.fresh(owner,follow::g_motionTick,GetTickCount64()) ||
@@ -159,10 +170,11 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     if (!rig.bind(aim.model,aim.sequence)) { return "hierarchy"; }
     const ba::Contact now{owner,reinterpret_cast<uintptr_t>(ent),walk,body,follow::g_motionTick};
     const auto stamp = GetTickCount64();
-    if (stamp-next.stamp > 80) { filter = {}; }
+    if (stamp-next.body.stamp > 80) { filter = {}; chest = {}; }
+    trace.jumping = jumping;
     trace.gain = next.advance(now,stamp,follow::g_motionDt,
-                              physical::tuning.alignmentReturnMs,uncertain,contact);
-    if (trace.gain <= 0) { return "ground"; }
+                              cfg.alignmentReturnMs,uncertain,contact,jumping,cfg.jumpBlendMs);
+    if (trace.gain <= 0) { return jumping ? "jump-air" : "ground"; }
     trace.contactMatched = uncertain;
 
     // Read *all* current locals first. World-posed spine links can still
@@ -170,14 +182,11 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     ba::Locals before;
     ba::Sample sample;
     float local[12];
-    for (int i : {3,4,5,7}) {
-        if (!ReadAccessorMtx(g_getLocal,aim.model,E6(i),local) || !ba::Valid(local)) { return "spine"; }
-    }
+    if (!ReadAccessorMtx(g_getLocal,aim.model,E6(7),local) || !ba::Valid(local)) { return "spine"; }
     for (int i = 0; i < ba::Count; ++i) {
         if (!rig.read(i,before.m[i]) || !rig.world(rig.id[i],sample.world[i])) { return "read"; }
     }
-    if (!rig.world(E6(0),sample.root) || !rig.world(E6(5),sample.chestParent) ||
-        !rig.world(E6(7),sample.top)) { return "read"; }
+    if (!rig.world(E6(0),sample.root) || !rig.world(E6(7),sample.top)) { return "read"; }
     trace.column = aim.column;
     trace.target = aim.target / ba::rad;
     ba::Result result;
@@ -187,13 +196,13 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
         const auto goal = filter.step(frame,cfg,aim.target,now,follow::g_motionDt);
         trace.headTarget = goal.head/ba::rad;
         trace.bodyTarget = goal.body/ba::rad;
-        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose);
+        change = torso::Prepare(sample,pivot,goal,cfg,trace.gain,posture,now,result,pose,&chest,follow::g_motionDt);
         trace.target = pose.target/ba::rad;
     } else {
         change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain,&posture,now);
     }
     trace.before = result.before / ba::rad;
-    if (!change && !result.aligned) { return "bound"; }
+    if (!change && !result.aligned) { return result.issue ? result.issue : "pose"; }
 
     // Let the engine propagate the changes through its own hierarchy.
     // Reject the entire edit if a view target moves or a later pose wins.
@@ -205,19 +214,24 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
             }
             return rig.matches(rig.id[ba::Hips],result.hips) &&
                    rig.matches(E6(6),result.chest) && rig.matches(E6(7),result.top);
-        },result.fitted,stationary);
+        },result.fitted,stationary,result.shared);
     if (!ok) { return "rollback"; }
     continuity = next;
     if (independent) {
         headingFilter = filter;
+        chestFilter = chest;
+        trace.chestDamping = chest.damping;
+        trace.sharedDeg = pose.shared/ba::rad;
         trace.independent = true;
         trace.spineTwist = pose.twist/ba::rad;
         trace.hipAssist = pose.assist/ba::rad;
         trace.uprightDeg = pose.tilt/ba::rad;
-        trace.armDelta = pose.armDelta/ba::rad;
-        anchor.armYawDelta = pose.armDelta;
+        // Native elbow poles take over as the visual alignment fades.
+        anchor.armYawDelta = pose.armDelta * trace.gain;
+        anchor.freeTorso = stationary ? 0.f : trace.gain * physical::Percent(cfg.alignmentPct);
+        trace.armDelta = anchor.armYawDelta/ba::rad;
     }
-    if (!change && std::fabs(anchor.armYawDelta)<.00001f) { return "aligned"; }
+    if (!change && !independent) { return "aligned"; }
     anchor.model = aim.model;
     anchor.sequence = aim.sequence;
     std::memcpy(anchor.spine,sample.top,sizeof anchor.spine);

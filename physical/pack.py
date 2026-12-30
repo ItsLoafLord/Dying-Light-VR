@@ -75,6 +75,16 @@ motion = [
      "Keep the chest upright as you look down or tilt your head. Switch off to retain the animation tilt."),
     ('comfort_torso_grab_lock', 'bool', 1, 0, 1, 'Lock torso during fixed grabs',
      "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
+    ('comfort_spine_share_pct', 'int', 65, 0, 100, 'Spine rotation sharing (%)',
+     "Spread the turn across the lower and middle spine while keeping your chest heading. Zero puts the turn at the chest. Requires Independent VR torso."),
+    ('comfort_chest_stability_ms', 'int', 80, 0, 250, 'Chest position stability (ms)',
+     "Steady the jacket while looking down, including in a crouch. Larger values slow the return. Zero uses the previous standing fit. Requires Independent VR torso and Chest clearance."),
+    ('comfort_jump_blend_ms', 'int', 120, 0, 300, 'Jump takeoff blend (ms)',
+     "Ease the visible torso out on ordinary jumps. Body alignment recovery controls landing. Zero hands off immediately. Vaults, kicks and grabs keep their own animations."),
+    ('comfort_reach_assist_cm', 'int', 4, 0, 10, 'Weapon shoulder reach (cm)',
+     "Let the shoulder follow a one-handed weapon at full reach with calibrated arm fit and Independent VR torso. The larger of this and Rigging shoulder follow applies. Zero keeps only your Rigging setting."),
+    ('comfort_elbow_stability', 'bool', 1, 0, 1, 'Steady weapon elbow',
+     "Reduce large elbow turns that barely improve clearance near full extension. Requires Independent VR torso and calibrated one-handed weapon reach."),
     ('comfort_direct_pelvis', 'bool', 1, 0, 1, 'Direct pelvis follow',
      "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
     ('comfort_hip_center_pct', 'int', 100, 0, 100, 'Hip centering (%)',
@@ -155,7 +165,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build16.exe', out)
+shutil.copy2('Build17.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -167,7 +177,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='16', upstream=pins,
+manifest = dict(build='17', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -185,6 +195,7 @@ manifest = dict(build='16', upstream=pins,
                 build13='2d56bee169a7a3916cb9a4d43fa404ad027b08be5a4580a5876dc4e56906d3fe',
                 build14='3fd4f89ee581a4372f59d9c445382e83da62e39d83c4bde83d4e69fcaf0a093d',
                 build15='e2a851fd34ebc9c75f2977e10bb7eaa7e6b6a62e3470b159a7ad66461e1b3557',
+                build16='7527f8eef85718d75a73d5344fe1dcc680ceab0d9bd566ebb8185822952f79ac',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

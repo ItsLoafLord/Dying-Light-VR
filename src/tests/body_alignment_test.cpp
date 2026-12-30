@@ -37,7 +37,9 @@ static Sample rig(float heading=0)
     pose(p.root,.03f,.93f,-.02f,.3f);
     pose(p.world[Hips],.04f,.95f,.02f,heading+.1f);
     pose(p.world[Spine],.04f,1.05f,.02f,heading+.1f);
-    pose(p.chestParent,.06f,1.28f,.08f,heading);
+    pose(p.world[Lower],.05f,1.13f,.04f,heading);
+    pose(p.world[Middle],.055f,1.20f,.06f,heading);
+    pose(p.world[Upper],.06f,1.28f,.08f,heading);
     pose(p.world[Chest],.06f,1.45f,.10f,heading);
     pose(p.top,.06f,1.51f,.10f,heading+.12f);
     pose(p.world[Neck],.02f,1.55f,.04f,-.3f);
@@ -286,7 +288,7 @@ static void restoreLocalEdits()
     const Sample p=rig();
     Locals original;
     for (int i=0; i<Count; ++i) {
-        CHECK(dlvr::coopik::LocalFromWorld(i==Hips ? p.root : i==Spine ? p.world[Hips] : i==Chest ? p.chestParent : p.top,p.world[i],original.m[i]));
+        CHECK(dlvr::coopik::LocalFromWorld(i==Hips ? p.root : i<=Chest ? p.world[i-1] : p.top,p.world[i],original.m[i]));
     }
     Result out;
     CHECK(Prepare(p,pivot,1,60*rad,100,out));
@@ -329,7 +331,7 @@ static void restoreLocalEdits()
     CHECK(edits.commit(live,out.local,write,valid));
     badRead=Reference;
     CHECK(!edits.restore(read,write));
-    for (int i=0; i<Count; ++i) { samePose(live.m[i],i==Spine || i==Chest ? original.m[i] : out.local.m[i]); }
+    for (int i=0; i<Count; ++i) { samePose(live.m[i],i>=Spine && i<=Chest ? original.m[i] : out.local.m[i]); }
     badRead=-1;
     live.m[Neck][3]+=.05f;  // game has independently replaced this joint
     const Locals replacement=live;
@@ -384,7 +386,7 @@ static void visualPosture()
         CHECK(out.fitted && out.bend>0 && out.bend<=25*rad);
         CHECK(nearValue(std::hypot(out.centerX,out.centerZ),std::hypot(p.neckX,p.neckZ)));
         float mid[12], upper[12], hips[12], spine[12], parent[12], chest[12], top[12], child[12];
-        CHECK(dlvr::coopik::LocalFromWorld(sample.world[Spine],sample.chestParent,mid));
+        CHECK(dlvr::coopik::LocalFromWorld(sample.world[Spine],sample.world[Upper],mid));
         CHECK(dlvr::coopik::LocalFromWorld(sample.world[Chest],sample.top,upper));
         ry::ComposeRT(sample.root,out.local.m[Hips],hips);
         ry::ComposeRT(hips,out.local.m[Spine],spine);
@@ -462,7 +464,7 @@ static void visualPosture()
         place(sample.world[Hips],c.hipL,c.hipF,0);
         place(sample.world[Chest],c.side,c.fore,c.h);
         place(sample.top,c.side,c.fore,c.h+.09f);
-        place(sample.chestParent,c.side,c.fore,c.h-.16f);
+        place(sample.world[Upper],c.side,c.fore,c.h-.16f);
         p.eye[0]=pivot[0]+s*c.eyeL-z*c.eyeF;
         p.eye[1]=pivot[1]+.93f+c.eyeH;
         p.eye[2]=pivot[2]+z*c.eyeL+s*c.eyeF;

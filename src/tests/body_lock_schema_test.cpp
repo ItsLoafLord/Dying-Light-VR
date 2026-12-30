@@ -49,6 +49,11 @@ int main(int argc, char** argv)
         {"comfort_torso_twist_deg","35",70},
         {"comfort_torso_upright","1",1},
         {"comfort_torso_grab_lock","1",1},
+        {"comfort_spine_share_pct","65",100},
+        {"comfort_chest_stability_ms","80",250},
+        {"comfort_jump_blend_ms","120",300},
+        {"comfort_reach_assist_cm","4",10},
+        {"comfort_elbow_stability","1",1},
         {"comfort_direct_pelvis","1",1},
         {"comfort_hip_center_pct","100",100},
         {"comfort_chest_clearance_cm","18",25},
@@ -153,9 +158,14 @@ int main(int argc, char** argv)
         CHECK(CurrentValue(*FindRow(rows,"comfort_torso_deadzone_deg"),cfg) == "0");
         CHECK(CurrentValue(*FindRow(rows,"comfort_torso_smoothing_ms"),cfg) == "0");
         CHECK(CurrentValue(*FindRow(rows,"comfort_torso_upright"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_spine_share_pct"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_chest_stability_ms"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_jump_blend_ms"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_reach_assist_cm"),cfg) == "0");
+        CHECK(CurrentValue(*FindRow(rows,"comfort_elbow_stability"),cfg) == "0");
         CHECK(CurrentValue(*FindRow(rows,"comfort_torso_grab_lock"),cfg) == "0");
         CHECK(CurrentValue(*direction,cfg) == "0" && CurrentValue(*stand,cfg) == "12");
         CHECK(CurrentValue(*anim,cfg) == "1" && CurrentValue(*lean,cfg) == "0");
     }
-    std::cout << "Build 16 defaults, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 17 defaults, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

@@ -70,7 +70,7 @@ struct Filter {
 };
 
 struct Pose {
-    float target = 0, twist = 0, assist = 0, tilt = 0, armDelta = 0;
+    float target = 0, twist = 0, assist = 0, tilt = 0, armDelta = 0, shared = 0;
 };
 
 // spine3's local X goes to hspine1, Y faces left and -Z faces forward.
@@ -96,17 +96,42 @@ inline bool Level(float m[12], float weight, float& tilt)
     return true;
 }
 
+// Split the remaining chest correction over spine, spine1 and spine2.
+// Start from the post-fit hspine. Turn each basis at its own joint, then
+// rebuild the child local against that basis. This preserves all world
+// joint positions, including the final chest placement and shoulder frame.
+inline bool ShareTurn(const ba::Sample& in, ba::Result& out, float angle)
+{
+    float base[12], parent[12];
+    coopik::WorldFromLocal(out.hips,out.local.m[ba::Spine],base);
+    std::memcpy(parent,base,sizeof parent);
+    for (int i=ba::Lower; i<=ba::Upper; ++i) {
+        float link[12], turned[12];
+        if (!coopik::LocalFromWorld(in.world[i-1],in.world[i],link)) { return false; }
+        coopik::WorldFromLocal(base,link,base);
+        const float fraction = float(i-ba::Lower+1)/3.f;
+        coopik::TurnWorldY(angle*fraction,base,turned);
+        if (!coopik::LocalFromWorld(parent,turned,out.local.m[i])) { return false; }
+        std::memcpy(parent,turned,sizeof parent);
+    }
+    if (!coopik::LocalFromWorld(parent,out.chest,out.local.m[ba::Chest])) { return false; }
+    out.shared = true;
+    return true;
+}
+
 inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
                     const physical::Settings& cfg, float gain, const ba::Posture& posture,
-                    ba::Contact live, ba::Result& out, Pose& pose)
+                    ba::Contact live, ba::Result& out, Pose& pose,
+                    ba::ChestFilter* chestFilter = nullptr, float dt = 0)
 {
     pose = {};
-    if (!ba::ReadPose(in,pivot,1,out) || !ba::Valid(in.chestParent) ||
-        !ba::NearPivot(in.chestParent,pivot,.8f) || !std::isfinite(aim.body) ||
-        !std::isfinite(aim.target) || !(gain > 0 && gain <= 1) || cfg.alignmentPct <= 0 ||
-        (aim.fixed && cfg.torsoGrabLock)) { return false; }
+    if (!ba::ReadPose(in,pivot,1,out)) { return false; }
+    if (!ba::NearPivot(in.world[ba::Upper],pivot,.8f)) { return out.reject("spine-range"); }
+    if (!std::isfinite(aim.body) || !std::isfinite(aim.target)) { return out.reject("aim"); }
+    if (!(gain > 0 && gain <= 1) || cfg.alignmentPct <= 0) { return out.reject("strength"); }
+    if (aim.fixed && cfg.torsoGrabLock) { return out.reject("grip"); }
     const auto& hip = in.world[ba::Hips];
-    if (!(hip[1]*hip[1]+hip[9]*hip[9] > .0625f)) { return false; }
+    if (!(hip[1]*hip[1]+hip[9]*hip[9] > .0625f)) { return out.reject("hip-axis"); }
     const float hipYaw = std::atan2(hip[1],hip[9]);
     const float limit = physical::Limit(float(cfg.torsoTwistDeg),0,70)*rad;
     const float gap = wrap(aim.target-hipYaw);
@@ -114,8 +139,8 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
     // visual hip turn to 90 degrees even with a zero twist preference.
     const float reach = limit + (aim.fixed ? 0.f : 90*rad);
     pose.target = wrap(hipYaw + physical::Limit(gap,-reach,reach));
-    if (std::fabs(wrap(pose.target-out.before)) > 120*rad ||
-        (!aim.fixed && std::fabs(gap) > 120*rad)) { return false; }
+    if (std::fabs(wrap(pose.target-out.before)) > 120*rad) { return out.reject("chest-angle"); }
+    if (!aim.fixed && std::fabs(gap) > 120*rad) { return out.reject("hip-angle"); }
     const float weight = gain*physical::Percent(cfg.alignmentPct);
     const float turn = ba::Correction(pose.target,out.before,cfg.alignmentPct)*gain;
     const float finalYaw = wrap(out.before+turn);
@@ -123,25 +148,25 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
     // animation during recovery. Carry only the excess through the hips.
     const float full = wrap(out.before+ba::Correction(pose.target,out.before,100)-hipYaw);
     const float assist = full - physical::Limit(full,-limit,limit);
-    if (std::fabs(assist) > (aim.fixed ? .0001f : 90*rad+.0001f)) { return false; }
+    if (std::fabs(assist) > (aim.fixed ? .0001f : 90*rad+.0001f)) { return out.reject("hip-assist"); }
     pose.assist = aim.fixed ? 0.f : weight*assist;
     pose.twist = wrap(finalYaw - hipYaw - pose.assist);
     pose.armDelta = wrap(finalYaw-aim.body);
-    if (std::fabs(pose.armDelta)>120*rad) { return false; }
+    if (std::fabs(pose.armDelta)>120*rad) { return out.reject("arm-angle"); }
 
     float upper[12], parent[12];
-    if (!coopik::LocalFromWorld(in.world[ba::Chest],in.top,upper)) { return false; }
+    if (!coopik::LocalFromWorld(in.world[ba::Chest],in.top,upper)) { return out.reject("upper-local"); }
     std::memcpy(out.hips,hip,sizeof out.hips);
-    std::memcpy(parent,in.chestParent,sizeof parent);
+    std::memcpy(parent,in.world[ba::Upper],sizeof parent);
     std::memcpy(out.chest,in.world[ba::Chest],sizeof out.chest);
     for (float* m : {out.hips,parent,out.chest}) { ba::Turn(m,pivot,pose.assist); }
-    if (cfg.torsoUpright && !Level(out.chest,weight,pose.tilt)) { return false; }
+    if (cfg.torsoUpright && !Level(out.chest,weight,pose.tilt)) { return out.reject("chest-tilt"); }
     float heading = 0;
-    if (!rootyaw::HeadingOfCol(out.chest,1,&heading)) { return false; }
+    if (!rootyaw::HeadingOfCol(out.chest,1,&heading)) { return out.reject("chest-heading"); }
     rootyaw::PreRotY(wrap(finalYaw-heading),out.chest);
     coopik::WorldFromLocal(out.chest,upper,out.top);
     if (!coopik::LocalFromWorld(in.world[ba::Hips],in.world[ba::Spine],out.local.m[ba::Spine]) ||
-        !coopik::LocalFromWorld(parent,out.chest,out.local.m[ba::Chest])) { return false; }
+        !coopik::LocalFromWorld(parent,out.chest,out.local.m[ba::Chest])) { return out.reject("spine-local"); }
 
     // Reuse the existing positional fit once. Its lower links follow the
     // hip turn. The chest retains its independent heading during the bend.
@@ -152,7 +177,12 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
         auto candidate = out;
         candidate.turn = pose.assist;
         const float fit = std::fmin(gain,p.contact.weight)*physical::Percent(cfg.alignmentPct);
-        if (ba::Fit(in,pivot,p,fit,candidate)) { out=candidate; bent=true; }
+        if (ba::Fit(in,pivot,p,fit,candidate,chestFilter,dt,cfg.chestStabilityMs)) {
+            out=candidate;
+            bent=true;
+        }
+    } else if (chestFilter) {
+        *chestFilter = {};
     }
     out.turn = turn;
     if (!bent && std::fabs(turn)<.00001f && std::fabs(pose.assist)<.00001f && pose.tilt<.00001f) {
@@ -160,6 +190,16 @@ inline bool Prepare(const ba::Sample& in, const float pivot[3], const Aim& aim,
         return false;
     }
     out.fitted = true; // includes a new spine3 local even on pure heading changes
+    if (!aim.fixed && cfg.spineSharePct > 0) {
+        // Cap the contribution of an extreme native clip. The final chest
+        // keeps the remaining correction, so the requested yaw is unchanged.
+        const float cap = weight*45*rad;
+        pose.shared = physical::Percent(cfg.spineSharePct) *
+                      physical::Limit(wrap(turn-pose.assist),-cap,cap);
+        if (std::fabs(pose.shared) > .00001f && !ShareTurn(in,out,pose.shared)) {
+            return out.reject("share-local");
+        }
+    }
     return ba::FinishPose(in,out);
 }
 } // namespace dlvr::torso

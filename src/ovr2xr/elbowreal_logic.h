@@ -515,11 +515,12 @@ constexpr float kElbowInMaxM = 0.10f;
 // The smallest turn (degrees, 1-degree steps out to +-180, + before - at equal size) of the upper-arm direction U about the shoulder-hand
 // line dir (unit) that puts the elbow E = S + U*L1 inside BOTH optional limits: |E - cam| >= faceMinM (on when faceMinM > 0) and
 // outAxis . (E - S) >= outMinM (on when haveOut; outAxis = the arm's own-side out, unit). 0 when it already is inside, when neither limit
-// is on, or when an input is not finite. When no turn clears both, the turn of the least total shortfall (strictly less than no turn -
-// an all-equal circle keeps 0). *faceDistOut = that elbow's camera distance (-1 when the face limit is off / not evaluated); *outOut =
+// is on, or when an input is not finite. When no turn clears both, minimize total shortfall plus an optional cost per degree.
+// A turn that clears both always wins. *faceDistOut = that elbow's camera distance (-1 when the face limit is off / not evaluated); *outOut =
 // its outAxis . (E - S). COST: one evaluation when inside; at most 361 turned points when not.
 inline float ElbowClearTurnDeg(const float S[3], const float U[3], const float dir[3], float L1, const float cam[3], float faceMinM,
-                               const float outAxis[3], float outMinM, bool haveOut, float* faceDistOut, float* outOut)
+                               const float outAxis[3], float outMinM, bool haveOut, float* faceDistOut, float* outOut,
+                               float fallbackMPerDeg = 0.0f)
 {
     if (faceDistOut) { *faceDistOut = -1.0f; }
     if (outOut) { *outOut = 0.0f; }
@@ -560,8 +561,9 @@ inline float ElbowClearTurnDeg(const float S[3], const float U[3], const float d
         for (int sg = 0; sg < 2; ++sg) {
             const float deg = sg == 0 ? static_cast<float>(k) : -static_cast<float>(k);
             if (k == 180 && sg == 1) { continue; }   // +180 and -180 are the same turn
-            const Ev r = at(deg);
+            Ev r = at(deg);
             if (r.short_ <= 0.0) { put(r); return deg; }
+            if (fallbackMPerDeg > 0.0f) { r.short_ += static_cast<double>(fallbackMPerDeg) * k; }
             if (r.short_ < best.short_ - 1e-6) { best = r; bestDeg = deg; }
         }
     }

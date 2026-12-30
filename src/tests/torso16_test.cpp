@@ -21,7 +21,9 @@ static ba::Sample rig(float hip, float chest, float tilt=0)
     axes(p.root,hip,.9f);
     axes(p.world[ba::Hips],hip,.9f);
     axes(p.world[ba::Spine],hip,1.01f);
-    axes(p.chestParent,hip,1.27f);
+    axes(p.world[ba::Lower],hip,1.10f);
+    axes(p.world[ba::Middle],hip,1.18f);
+    axes(p.world[ba::Upper],hip,1.27f);
     auto& m = p.world[ba::Chest];
     axes(m,chest,1.43f);
     float q[4];
@@ -40,11 +42,18 @@ static float angle(const float* m) { return std::atan2(m[1],m[9]); }
 static void chain(const ba::Sample& p, const ba::Result& out)
 {
     float mid[12], upper[12], hips[12], spine[12], parent[12], chest[12], top[12], child[12];
-    CHECK(coopik::LocalFromWorld(p.world[ba::Spine],p.chestParent,mid));
+    CHECK(coopik::LocalFromWorld(p.world[ba::Spine],p.world[ba::Upper],mid));
     CHECK(coopik::LocalFromWorld(p.world[ba::Chest],p.top,upper));
     rootyaw::ComposeRT(p.root,out.local.m[ba::Hips],hips);
     rootyaw::ComposeRT(hips,out.local.m[ba::Spine],spine);
-    rootyaw::ComposeRT(spine,mid,parent);
+    if (out.shared) {
+        std::memcpy(parent,spine,sizeof parent);
+        for (int i=ba::Lower; i<=ba::Upper; ++i) {
+            coopik::WorldFromLocal(parent,out.local.m[i],parent);
+        }
+    } else {
+        rootyaw::ComposeRT(spine,mid,parent);
+    }
     rootyaw::ComposeRT(parent,out.local.m[ba::Chest],chest);
     rootyaw::ComposeRT(chest,upper,top);
     CHECK(ba::ClosePose(hips,out.hips) && ba::ClosePose(chest,out.chest) && ba::ClosePose(top,out.top));
