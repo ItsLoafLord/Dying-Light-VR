@@ -8,7 +8,8 @@ namespace dlvr::physical {
 
 struct Settings {
     int alignmentPct = 100;
-    int standMs = 60;
+    int alignmentReturnMs = 120;
+    int standMs = 30;
     int walkMs = 60;
     int sprintMs = 60;
     int directionDeg = 5;
@@ -17,7 +18,7 @@ struct Settings {
     int forwardPct = 100;
     int gapMs = 80;
     int crouchMs = 100;
-    int downDeg = 55;
+    int downDeg = 65;
     bool sharedHeading = true;
     bool armedHeading = true;
     bool groundAnchor = true;

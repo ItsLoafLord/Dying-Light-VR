@@ -1,6 +1,6 @@
 // Synthetic first-person rig. The walk origin differs from the animated root.
 #include "body_alignment.h"
-#include "comfort_motion.h"
+#include "ground_anchor.h"
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -101,10 +101,13 @@ static void rejectInvalidSamples()
     reject(rig(),-1);
     reject(rig(),3);
     reject(rig(),1,0);
+    CHECK(out.aligned);
     reject(rig(),1,150*rad);
+    CHECK(!out.aligned);
     auto p=rig();
     p.chest[9]=.1f;  // nearly vertical heading column
     reject(p);
+    CHECK(!out.aligned);
     p=rig();
     p.top[0]=std::numeric_limits<float>::quiet_NaN();
     reject(p);
@@ -144,6 +147,134 @@ static void followAndRelease()
     CHECK(!Allowed(true,false,false,true,false,false));
     CHECK(!Allowed(true,false,false,false,true,false));
     CHECK(!Allowed(true,false,false,false,false,true));
+}
+
+static void contactAndRecovery()
+{
+    CHECK(dlvr::physical::Settings{}.alignmentReturnMs == 120);
+    Contact c{11,22,33,44,0,1};
+    Continuity state;
+    auto step=[&](bool uncertain, float weight=1.f) {
+        ++c.tick;
+        Contact view=c;
+        view.weight=weight;
+        return state.advance(c,10*c.tick,.01f,120,uncertain,view);
+    };
+    CHECK(step(true)==0); // no trusted prior pose
+    for(int i=1;i<=12;++i) { CHECK(nearValue(step(false),i/12.f)); }
+    CHECK(nearValue(step(true),1));  // short contact flicker during reverse travel
+    CHECK(nearValue(step(false),1));
+    CHECK(nearValue(step(true,.6f),.6f));
+    CHECK(nearValue(step(true,.9f),.6f)); // uncertainty cannot add strength
+    CHECK(nearValue(step(false),.6f+1/12.f));
+    CHECK(step(true,0)==0);
+    CHECK(nearValue(step(false),1/12.f));
+    Result out;
+    CHECK(Prepare(rig(),pivot,1,55*rad,100,out,state.last.weight));
+    CHECK(nearValue(out.turn,55*rad/12));
+    CHECK(!Prepare(rig(),pivot,1,55*rad,100,out,0));
+    CHECK(!Prepare(rig(),pivot,1,55*rad,100,out,std::numeric_limits<float>::quiet_NaN()));
+    for (int reason=0;reason<8;++reason) {
+        CHECK(step(false)>0);
+        ++c.tick;
+        Contact view=c;
+        if(reason==0) { ++view.owner; }
+        if(reason==1) { ++view.vis; }
+        if(reason==2) { ++view.walk; }
+        if(reason==3) { ++view.body; }
+        if(reason==4) { --view.tick; }
+        if(reason==5) { ++c.tick; ++view.tick; }
+        if(reason==6) { view.weight=std::numeric_limits<float>::quiet_NaN(); }
+        CHECK(state.advance(c,10*c.tick+(reason==7 ? 200 : 0),.01f,120,true,view)==0);
+    }
+    for (int hz : {60,72,90,120,144}) {
+        state={};
+        for (int i=1;i<=hz;++i) {
+            c.tick=i;
+            const float gain=state.advance(c,1000*i/hz,1.f/hz,120,false,{});
+            CHECK(nearValue(gain,i*1000 < hz*120 ? i/(.12f*hz) : 1.f));
+        }
+    }
+    state={};
+    CHECK(state.advance(c,42,.014f,0,false,{})==1);
+    CHECK(state.advance(c,43,0,120,false,{})==0);
+}
+
+static void cameraAndTorso(unsigned hz)
+{
+    dlvr::physical::GroundAnchor camera;
+    dlvr::physical::Settings cfg;
+    dlvr::physical::Sample s;
+    s.player=11; s.vis=22; s.walk=33; s.body=44;
+    s.dt=1.f/hz;
+    s.spine[1]=1.45f; s.point[1]=1.6f;
+    Continuity state;
+    auto tick=[&](bool uncertain) {
+        ++s.tick;
+        s.stampMs=1000u*s.tick/hz;
+        s.uncertainWalk=uncertain;
+        for(int i=0;i<2;++i) { camera.update(s,cfg,true,false,0,0); }
+        Contact now{s.player,s.vis,s.walk,s.body,s.tick,camera.weight};
+        return state.advance(now,s.stampMs,s.dt,cfg.alignmentReturnMs,uncertain,now);
+    };
+    for (unsigned i=0;i<hz;++i) { tick(false); }
+    CHECK(camera.ready && camera.weight==1);
+    s.moving=true;
+    s.travel=dlvr::physical::Travel::Reverse;
+    CHECK(tick(true)==1 && camera.motion.bridging);
+    Result out;
+    CHECK(Prepare(rig(62.55f*rad),pivot,1,118.68f*rad,100,out,state.last.weight));
+    CHECK(nearValue(out.turn,56.13f*rad));
+    CHECK(tick(false)==1);
+    for (unsigned i=0;i<hz/4;++i) {
+        const float gain=tick(true);
+        CHECK(nearValue(gain,camera.weight));
+    }
+    CHECK(state.last.weight==0);
+    CHECK(tick(false)>0 && state.last.weight<.2f);
+    for (unsigned i=0;i<hz/4;++i) { tick(false); }
+    CHECK(state.last.weight==1);
+    cfg.gapMs=0;
+    CHECK(tick(true)<1 && !camera.motion.bridging);
+}
+
+// Reverse across the roof seam. The first gap outlasts the camera grace
+// by one update. A second gap follows almost immediately. Missing targets
+// are estimates from the last valid world offset and the body heading.
+static void reverseContactFlicker()
+{
+    struct Step { int ms; bool uncertain; float viewWeight, native, target; };
+    const Step steps[] = {
+        {14,true, 1,    -139.39f,-164.31f}, {14,true, 1,    -140.14f,-164.96f},
+        {14,true, 1,    -140.76f,-165.52f}, {15,true, 1,    -141.32f,-165.99f},
+        {13,true, 1,    -141.63f,-166.40f}, {14,true, .86f, -141.88f,-166.67f},
+        {15,false,1,    -142.21f,-166.91f}, {12,false,1,    -142.44f,-167.09f},
+        {14,true, 1,    -142.77f,-167.18f}, {14,true, 1,    -142.66f,-167.40f},
+        {15,false,1,    -142.01f,-167.40f}
+    };
+    Contact c{11,22,33,44,0,1};
+    Continuity state;
+    const dlvr::physical::Settings cfg;
+    unsigned ms=0;
+    for(int i=0;i<20;++i) {
+        ++c.tick;
+        ms+=14;
+        state.advance(c,ms,.014f,cfg.alignmentReturnMs,false,{});
+    }
+    float previous=-163.63f;
+    for(const auto& s : steps) {
+        ++c.tick;
+        ms+=s.ms;
+        c.weight=s.viewWeight;
+        const float gain=state.advance(c,ms,s.ms*.001f,cfg.alignmentReturnMs,s.uncertain,c);
+        Result result;
+        CHECK(Prepare(rig(s.native*rad),pivot,1,s.target*rad,cfg.alignmentPct,result,gain));
+        const float heading=std::atan2(result.chest[1],result.chest[9])/rad;
+        CHECK(std::fabs(heading-previous)<3.5f);
+        CHECK(std::fabs(heading-s.target)<3.5f);
+        previous=heading;
+    }
+    CHECK(nearValue(state.last.weight,1));
 }
 
 static void restoreLocalEdits()
@@ -204,6 +335,9 @@ int main()
     standingTurn();
     rejectInvalidSamples();
     followAndRelease();
+    contactAndRecovery();
+    reverseContactFlicker();
+    for (unsigned hz : {60u,72u,80u,90u,120u,144u}) { cameraAndTorso(hz); }
     restoreLocalEdits();
     std::puts("Body alignment tests passed.");
     return 0;

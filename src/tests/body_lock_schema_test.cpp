@@ -41,8 +41,9 @@ int main(int argc, char** argv)
     struct Control { const char* key; const char* value; int high; };
     const Control controls[] = {
         {"comfort_body_alignment_pct","100",100},
+        {"comfort_body_alignment_return_ms","120",250},
         {"comfort_shared_heading","1",1}, {"comfort_armed_heading","1",1},
-        {"comfort_down_deg","55",75}, {"comfort_eye_anchor","0",1}, {"comfort_ground_anchor","1",1},
+        {"comfort_down_deg","65",75}, {"comfort_eye_anchor","0",1}, {"comfort_ground_anchor","1",1},
         {"comfort_camera_gap_ms","80",150}, {"comfort_forward_pct","100",100},
         {"comfort_crouch_blend_ms","100",250},
         {"comfort_motion_trace","0",1}
@@ -67,7 +68,7 @@ int main(int argc, char** argv)
     const auto* rate = FindRow(rows, "comfort_stand_follow_ms");
     CHECK(stand && rate && rate->tab == "comfort" && rate->section == "main");
     CHECK(rate->type == "int" && !rate->locked && !rate->restart && Visible(*rate, cfg, rows));
-    CHECK(CurrentValue(*rate, cfg) == "60" && CurrentValue(*stand, cfg) == "5");
+    CHECK(CurrentValue(*rate, cfg) == "30" && CurrentValue(*stand, cfg) == "5");
     for (int i = 0; i <= 250; ++i) {
         cfg = ApplyEdits(cfg, rows, {{rate->key, std::to_string(i)}});
         CHECK(CurrentValue(*rate, cfg) == std::to_string(i) && CurrentValue(*stand, cfg) == "5");
@@ -108,5 +109,5 @@ int main(int argc, char** argv)
         CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*stand, cfg) == "12" && CurrentValue(*rate, cfg) == "0");
         CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*lean, cfg) == "0");
     }
-    std::cout << "Build 12 defaults, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 13 defaults, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

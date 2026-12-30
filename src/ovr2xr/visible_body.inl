@@ -58,6 +58,8 @@ struct Rig {
     }
 };
 Rig rig;
+ba::Contact contact;
+ba::Continuity continuity;
 
 // Never undo an intervening animation or carry a pose across character
 // generations. Restore before the engine reads any locals for the next eye.
@@ -65,8 +67,9 @@ void Begin(void* ent)
 {
     aim = {};
     trace = {};
+    contact = {};
     if (!rig.model) { return; }
-    if (!rig.current() || PlgStale()) { rig = {}; return; }
+    if (!rig.current() || PlgStale()) { rig = {}; continuity = {}; return; }
     if (!rig.edits.pending || reinterpret_cast<uintptr_t>(rootyawhold::VisModel(ent)) != rig.model) { return; }
     if (!rig.edits.restore([](int i,float* m) { return rig.read(i,m); },
                            [](int i,const float* m) { return rig.write(i,m); })) {
@@ -77,6 +80,9 @@ void Begin(void* ent)
 const char* Apply(void* ent, TrackingAnchor& anchor)
 {
     namespace follow = camyaw::follow;
+    // Commit the next weight only if the pose is verified or already aligned.
+    auto next = continuity;
+    continuity = {};
     const int pct = physical::tuning.alignmentPct;
     if (pct <= 0) { return "off"; }
     if (!aim.model || !aim.owner) { return "reference"; }
@@ -100,8 +106,13 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     float pivot[3]{};
     bool uncertain = false;
     const auto issue = RoomscaleGroundSample(owner,walk,body,pivot,uncertain);
-    if (issue.reason || uncertain) { return "ground"; }
+    if (issue.reason) { return "ground"; }
     if (!rig.bind(aim.model,aim.sequence)) { return "hierarchy"; }
+    const ba::Contact now{owner,reinterpret_cast<uintptr_t>(ent),walk,body,follow::g_motionTick};
+    trace.gain = next.advance(now,GetTickCount64(),follow::g_motionDt,
+                              physical::tuning.alignmentReturnMs,uncertain,contact);
+    if (trace.gain <= 0) { return "ground"; }
+    trace.contactMatched = uncertain;
 
     // Read *all* current locals first. World-posed spine links can still
     // require a local rebuild from their original parent on this tick.
@@ -119,10 +130,12 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
     trace.column = aim.column;
     trace.target = aim.target / ba::rad;
     ba::Result result;
-    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result);
+    const bool change = ba::Prepare(sample,pivot,aim.column,aim.target,pct,result,trace.gain);
     trace.before = result.before / ba::rad;
     if (!change) {
-        return std::fabs(std::remainder(trace.target-trace.before,360.0f)) < 0.01f ? "aligned" : "bound";
+        if (!result.aligned) { return "bound"; }
+        continuity = next;
+        return "aligned";
     }
 
     // Let the engine propagate the pelvis change through its own hierarchy.
@@ -137,6 +150,7 @@ const char* Apply(void* ent, TrackingAnchor& anchor)
                    rig.matches(E6(6),result.chest) && rig.matches(E6(7),result.top);
         });
     if (!ok) { return "rollback"; }
+    continuity = next;
     anchor.model = aim.model;
     anchor.sequence = aim.sequence;
     std::memcpy(anchor.spine,sample.top,sizeof anchor.spine);

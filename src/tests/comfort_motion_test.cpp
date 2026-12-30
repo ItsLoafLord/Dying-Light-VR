@@ -332,7 +332,7 @@ static void yaw()
 int main()
 {
     CHECK(tuning.directionDeg == 5);
-    CHECK(tuning.standMs == 60 && tuning.walkMs == 60 && tuning.sprintMs == 60 && tuning.straightDeg == 15 && tuning.strafePct == 100);
+    CHECK(tuning.standMs == 30 && tuning.walkMs == 60 && tuning.sprintMs == 60 && tuning.straightDeg == 15 && tuning.strafePct == 100);
     CHECK(tuning.strength == 100 && !tuning.allowRotation && tuning.stairs && !tuning.bob && !tuning.sway);
     stick();
     const int rates[] = { 60, 72, 80, 90, 120, 144 };

@@ -19682,7 +19682,8 @@ struct Aim {
 };
 struct Trace {
     const char* reason = "inactive";
-    float before = 0, applied = 0, target = 0;
+    float before = 0, applied = 0, target = 0, gain = 0;
+    bool contactMatched = false;
     int column = -1;
 };
 Aim aim;
@@ -22701,6 +22702,9 @@ bool      g_htvValid  = false;
 ULONGLONG g_htvMs     = 0;
 unsigned  g_motionTick = 0;
 float     g_motionDt = 0;
+// Local look update, in game degrees. The pose polled in MotionTraceTick
+// may be newer. Keep both inputs from the update that drove this turn.
+float     g_motionViewYaw = 0, g_motionSteerYaw = 0;
 bool      g_moving = false, g_constrained = false;
 physical::Travel g_travel = physical::Travel::Idle;
 
@@ -23399,6 +23403,8 @@ void __fastcall Hook(void* self, float dt, char reset)
         const float q[4] = {residual.x, residual.y, residual.z, residual.w};
         bodyHead = ComfortBodyFollowsHead && !cutscene::g_s.active
             ? physical::BodyHeading(h, HeadYawDecoupleFlipLatched(), q, physical::tuning.downDeg) : h;
+        follow::g_motionViewYaw = h;
+        follow::g_motionSteerYaw = bodyHead;
         follow::Before(a1, bodyHead, dt, grips);
     }
     g_inChase = true;
@@ -34670,9 +34676,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION12] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
-            "item slots relative to skeleton root | local animation correction, stride world XZ | "
-            "render is latest sample | clock matches FRAME12 in ms");
+        LOG("[MOTION13] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+            "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME13 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34681,8 +34687,8 @@ void MotionTraceTick()
     const auto q = pose.orientation;
     const float raw = atan2f(2*(q.w*q.y+q.x*q.z), 1-2*(q.x*q.x+q.y*q.y))*57.2957795f;
     const float pitch = asinf(physical::Limit(2*(q.w*q.x-q.y*q.z), -1, 1))*57.2957795f;
-    float target = HeadFollowFoldedDeg();
-    if (HeadYawDecoupleFlipLatched()) { target = -target; }
+    const float xrSign = HeadYawDecoupleFlipLatched() ? -1.f : 1.f;
+    const float target = xrSign * HeadFollowFoldedDeg();
     float cam[3], torso[3], item[2][3]{};
     for (int i=0; i<3; ++i) {
         const float base = root[4*i+3];
@@ -34696,17 +34702,36 @@ void MotionTraceTick()
     if (!SwingPrimaryMeleeState(&melee)) { melee = -99; }
     const float chestYaw = atan2f(chest[1], chest[9]) * 57.2957795f;
     const auto& alignTrace = visiblebody::trace;
+    // Distinguish a planted-foot animation from a delayed torso turn.
+    // These optional reads are diagnostics only. Missing bones clear their bits.
+    const int lowerIds[] = {1,76,81}; // pelvis, left foot, right foot (player_6 keys)
+    float lower[3][3]{};
+    unsigned lowerMask = 0;
+    const LONG generation = g_emSeq;
+    if (ElemMapIsFor(model)) {
+        for (int i=0; i<3; ++i) {
+            const int id = E6(lowerIds[i]);
+            float m[12];
+            if (id < 0 || generation != g_emSeq || !ReadAccessorMtx(g_getWorld,model,id,m) ||
+                !alignment::Valid(m)) { continue; }
+            for (int j=0; j<3; ++j) { lower[i][j] = m[4*j+3] - root[4*j+3]; }
+            lowerMask |= 1u << i;
+        }
+        if (generation != g_emSeq) { lowerMask = 0; }
+    }
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION12] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION13] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
         "walk=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f corrected=%.4f,%.4f,%.4f "
         "renderValid=%d renderAge=%u render=%.4f,%.4f,%.4f "
         "duck=%.3f transition=%.3f limited=%d local=%.4f,%.4f,%.4f strideX=%.5f strideZ=%.5f dt=%.5f travel=%d "
-        "alignPct=%d align=%s alignCol=%d alignTarget=%.2f alignBefore=%.2f alignApplied=%.2f alignAfter=%.2f",
+        "alignPct=%d align=%s alignCol=%d alignTarget=%.2f alignBefore=%.2f alignApplied=%.2f alignAfter=%.2f "
+        "alignGain=%.3f alignContact=%d lowerMask=%u pelvis=%.4f,%.4f,%.4f "
+        "leftFoot=%.4f,%.4f,%.4f rightFoot=%.4f,%.4f,%.4f viewYaw=%.2f steerYaw=%.2f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
@@ -34717,13 +34742,17 @@ void MotionTraceTick()
         tr.duck, tr.posture, tr.limited, tr.local[0], tr.local[1], tr.local[2], tr.strideX, tr.strideZ,
         camyaw::follow::g_motionDt, static_cast<int>(camyaw::follow::g_travel),
         physical::tuning.alignmentPct, alignTrace.reason, col, alignTrace.target, alignTrace.before,
-        alignTrace.applied, finalHeading);
+        alignTrace.applied, finalHeading, alignTrace.gain, alignTrace.contactMatched ? 1 : 0, lowerMask,
+        lower[0][0],lower[0][1],lower[0][2], lower[1][0],lower[1][1],lower[1][2],
+        lower[2][0],lower[2][1],lower[2][2],
+        xrSign * camyaw::follow::g_motionViewYaw, xrSign * camyaw::follow::g_motionSteerYaw);
 }
 } // namespace playertail
 
 void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float eye[3], float d[3], float d1[3],
                    bool faceReady)
 {
+    playertail::visiblebody::contact = {};
     static physical::GroundAnchor anchor;
     static physical::GroundFilter legacy, waiting;
     static struct Window {
@@ -34940,6 +34969,11 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         d[i] += world[i];
         d1[i] += world[i];
         if (trace) { g_groundTrace.corrected[i] += d[i]; }
+    }
+    // Both eye writes precede the body solve. Publish only the last
+    // validated result, independently of optional movement diagnostics.
+    if (grounded && anchor.ready && s.uncertainWalk && anchor.confirmed && anchor.weight > 0) {
+        playertail::visiblebody::contact = {s.player,s.vis,s.walk,s.body,s.tick,anchor.weight};
     }
     if (trace) {
         auto& tr = g_groundTrace;

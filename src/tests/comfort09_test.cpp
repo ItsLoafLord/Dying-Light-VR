@@ -13,12 +13,12 @@ constexpr float rad = 0.01745329252f;
 static void heading()
 {
     Settings cfg;
-    CHECK(cfg.sharedHeading && cfg.armedHeading && cfg.downDeg == 55 && !cfg.motionTrace);
+    CHECK(cfg.sharedHeading && cfg.armedHeading && cfg.downDeg == 65 && !cfg.motionTrace);
     for (const bool flip : {true,false}) {
         // Rotate about world Z by one degree while looking down. Include
         // crossing vertical, a turn across the seam and both yaw signs.
         for (const float deg : {-179.f,-91.f,0.f,124.f,179.f}) {
-            for (const float pitch : {-92.f,-89.f,-85.f,-82.f,-70.f,-55.f,-20.f,0.f}) {
+            for (const float pitch : {-92.f,-89.f,-85.f,-82.f,-70.f,-68.f,-65.f,-60.f,-55.f,-20.f,0.f}) {
                 const float p = pitch*rad/2, r = rad/2;
                 const float x = std::sin(p)*std::cos(r), y = std::sin(p)*std::sin(r);
                 const float z = std::cos(p)*std::sin(r), w = std::cos(p)*std::cos(r);
@@ -31,7 +31,7 @@ static void heading()
                 if (pitch <= -82) {
                     CHECK(std::fabs(headfollow::Wrap180(body - (flip ? -deg : deg))) < 0.01f);
                 }
-                if (pitch >= -55) { CHECK(std::fabs(body-h)<0.001f); }
+                if (pitch >= -cfg.downDeg) { CHECK(std::fabs(body-h)<0.001f); }
                 if (pitch == -89) { CHECK(std::fabs(headfollow::Wrap180(body-h)) > 44.9f); }
                 headfollow::GrabTurn grip{};
                 headfollow::State s{};

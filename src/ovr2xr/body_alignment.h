@@ -4,14 +4,58 @@
 #include "rootyaw_logic.h"
 #include "coopik_logic.h"
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 namespace dlvr::alignment {
 
 constexpr float rad = rootyaw::kPi / 180.0f;
 
-// Reject an ambiguous or unrelated pose. The largest measured on-foot
-// residual in the turning trace was 85 degrees, including strafing.
+// The view and body must agree on a brief loss of walk contact. The
+// camera publishes only its validated contact confidence, never a pose.
+struct Contact {
+    uintptr_t owner = 0, vis = 0, walk = 0, body = 0;
+    unsigned tick = 0;
+    float weight = 0;
+    bool valid() const { return owner && vis && walk && body; }
+    bool sameRig(const Contact& other) const
+    {
+        return valid() && owner == other.owner && vis == other.vis &&
+               walk == other.walk && body == other.body;
+    }
+};
+
+struct Continuity {
+    Contact last{};
+    uint64_t stamp = 0;
+
+    // Called once per player update. A blocked step clears the history
+    // before the next call. Carry only a scalar, never the old heading.
+    float advance(Contact now, uint64_t ms, float dt, int recoveryMs,
+                  bool uncertain, const Contact& camera)
+    {
+        if (!(dt > 0 && dt <= 0.10f) || !now.valid()) { *this = {}; return 0; }
+        const bool continuous = now.sameRig(last) && now.tick-last.tick == 1 && ms-stamp <= 80;
+        float gain = continuous ? last.weight : 0;
+        if (uncertain) {
+            // Only a live match on this exact tick can sustain an existing
+            // correction. Follow the camera fade after its grace expires.
+            if (!now.sameRig(camera) || camera.tick != now.tick ||
+                !(camera.weight > 0 && camera.weight <= 1)) { *this = {}; return 0; }
+            if (gain > camera.weight) { gain = camera.weight; }
+        } else {
+            const float step = dt < 0.025f ? dt : 0.025f;
+            gain = recoveryMs <= 0 ? 1 : gain + step * 1000.f/recoveryMs;
+            if (gain > 1) { gain = 1; }
+        }
+        last = now;
+        last.weight = gain;
+        stamp = ms;
+        return gain;
+    }
+};
+
+// Reject an ambiguous or unrelated pose.
 inline float Correction(float target, float measured, int pct)
 {
     if (pct <= 0 || !std::isfinite(target) || !std::isfinite(measured)) { return 0; }
@@ -71,13 +115,14 @@ struct Result {
     Locals local{};
     float chest[12]{}, top[12]{}, hips[12]{};
     float before = 0, turn = 0;
+    bool aligned = false;
 };
 
 inline bool Prepare(const Sample& in, const float pivot[3], int column, float target,
-                    int pct, Result& out)
+                    int pct, Result& out, float gain = 1)
 {
     out = {};
-    if (pct <= 0 || column < 0 || column > 2 || !Valid(in.root) || !Valid(in.top) ||
+    if (pct <= 0 || !(gain > 0 && gain <= 1) || column < 0 || column > 2 || !Valid(in.root) || !Valid(in.top) ||
         !Valid(in.chest) || !NearPivot(in.root,pivot,0.6f) || !NearPivot(in.chest,pivot,0.75f) ||
         !NearPivot(in.top,pivot,0.85f)) { return false; }
     for (const auto& m : in.world) {
@@ -86,8 +131,11 @@ inline bool Prepare(const Sample& in, const float pivot[3], int column, float ta
     const float x = in.chest[column], z = in.chest[8+column];
     if (!(x*x + z*z > 0.0625f)) { return false; }
     out.before = std::atan2(x,z);
-    out.turn = Correction(target, out.before, pct);
-    if (std::fabs(out.turn) < 0.00001f) { return false; }
+    out.turn = Correction(target, out.before, pct) * gain;
+    if (std::fabs(out.turn) < 0.00001f) {
+        out.aligned = std::fabs(std::remainder(target-out.before,2*rootyaw::kPi)) <= 120*rad;
+        return false;
+    }
     std::memcpy(out.chest,in.chest,sizeof out.chest);
     std::memcpy(out.top,in.top,sizeof out.top);
     std::memcpy(out.hips,in.world[Hips],sizeof out.hips);
