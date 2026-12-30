@@ -11,12 +11,15 @@ on:
         options:
           - windows-2025
           - windows-2022
+          - windows-11-arm
 permissions:
   contents: read
 jobs:
   windows:
     if: github.repository == 'ItsLoafLord/Dying-Light-VR'
-    runs-on: ${{ inputs.image || 'windows-2022' }}
+    # Allow a one-off cross-build when the x64 hosted queues are stalled.
+    # The platform, DLL architecture check, x64 tests and artifact stay identical.
+    runs-on: ${{ inputs.image || (contains(github.event.head_commit.message, '[windows-11-arm]') && 'windows-11-arm') || 'windows-2022' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -33,11 +36,15 @@ jobs:
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
           if (!$vs) { throw 'Visual Studio C++ tools unavailable' }
           $vcvars = Join-Path $vs.installationPath 'VC\Auxiliary\Build\vcvars64.bat'
+          if ($env:RUNNER_ARCH -eq 'ARM64') {
+            $cross = Join-Path $vs.installationPath 'VC\Auxiliary\Build\vcvarsarm64_amd64.bat'
+            if (Test-Path $cross) { $vcvars = $cross }
+          }
           if (!(Test-Path $vcvars)) { throw "Missing $vcvars" }
           $major = ([version]$vs.installationVersion).Major
           $generator = (cmake -E capabilities | ConvertFrom-Json).generators.name | Where-Object { $_ -like "Visual Studio $major *" } | Select-Object -First 1
           if (!$generator) { throw "No CMake generator for Visual Studio $major" }
-          Write-Host "Using $generator at $($vs.installationPath)"
+          Write-Host "Using $generator with $vcvars for Windows x64"
           "DLVR_VCVARS=$vcvars" >> $env:GITHUB_ENV
           "DLVR_GENERATOR=$generator" >> $env:GITHUB_ENV
       - name: Compile Windows installer
@@ -86,6 +93,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -G "$env:DLVR_GENERATOR" -A x64 `
+            "-DVCPKG_TARGET_TRIPLET=x64-windows" `
             "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" `
             "-DDLVR_BETA_BUILD=ON"
           exit $LASTEXITCODE
