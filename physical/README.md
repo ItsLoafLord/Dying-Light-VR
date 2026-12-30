@@ -1,10 +1,14 @@
-# Dying Light VR 1.2.7 · Build 21 Vectors
+# Dying Light VR 1.2.7 · Build 22 VR menu fix
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 21 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 22 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 21
+## New in Build 22
 
-Leave **Use Build 21 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. All nine new controls are available in Basic mode in the launcher and headset.
+Leave **Use Build 22 VR Comfort defaults** unchecked on upgrade. Existing values stay in place. Build 22 fixes a null setting name on first opening the headset menu. All 68 entries across 11 VR Comfort sections have a compiled layout check. Desktop mirror is available with its viewer sliders and also under Anti-Aliasing. Eye placement, movement and the three blur defaults are unchanged from Build 21.
+
+Close the game and launcher, apply Build 22 and hold L3 + R3 for two seconds in game. Open VR Comfort, check Desktop viewer, switch between Basic and Advanced, then close and reopen. The first open writes `[MENU22] mapped 68 settings across 11 VR Comfort sections` to `dlvr_ovr2xr.log`.
+
+A local Build 21 Vectors installation can upgrade directly when its saved installer marker, DLL and complete launcher schema agree. If verification fails, keep the original backup and the previous package intact. Do not edit the backup marker.
 
 ### Eye clearance
 
@@ -110,19 +114,19 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build21.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build22.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 20 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 21** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 21** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 21**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 21 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 22** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 22** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 22**. If already on 1.2.7, use Launch Flat directly. |
 
-Leave **Use Build 21 VR Comfort defaults** unchecked to keep saved values. Checking the box resets eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
+Leave **Use Build 22 VR Comfort defaults** unchecked to keep saved values. Checking the box resets eye clearance, desktop viewer settings, reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 21. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 22. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 21** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
+**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 22** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
 
 **Co-op** requires the same 1.2.7 mod data on each PC. Have the VR player host a private session and invite the friend. Use the same ZIP on both VR PCs. For tracked arms, enable **Show my arms to co-op players**. Match the build ID in **Co-op.txt** to the current `[COOPNET] INSTALLED` line in each VR player's `dlvr_ovr2xr.log`. Two copies can both show 1.2.7 in the launcher while running different VR layers. Test a wave with each hand, a ledge grab and a reconnect. A flat player can skip the VR pose check. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 

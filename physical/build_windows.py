@@ -140,7 +140,7 @@ def package(build):
     pose = re.search(r'VR pose build ID\s+([0-9A-F]{8})\b', coop)
     if not pose:
         raise RuntimeError('Missing verified co-op build ID.')
-    name = f'DyingLightVR-1.2.7-Build{build}-Vectors-Win64-{pose[1]}.zip'
+    name = f'DyingLightVR-1.2.7-Build{build}-Win64-{pose[1]}.zip'
     output = ROOT / name
     with zipfile.ZipFile(name, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
         for file in sorted(bundle.rglob('*')):

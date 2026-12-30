@@ -224,7 +224,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build21.exe', out)
+shutil.copy2('Build22.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -236,7 +236,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = os.environ.get('DLVR_SOURCE_REVISION') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='21', upstream=pins,
+manifest = dict(build='22', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -259,6 +259,12 @@ manifest = dict(build='21', upstream=pins,
                 build18='e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604',
                 build19='5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44',
                 build20='5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c',
+                build21='a5e3b223f6145815b0d49097fba44452d1f436be123f6e211de7fae5cb3e9c96',
+                other21=[
+                    '0aa1b7ad5c61dbb563f78d0f1e7a486ee596d099187bba111cd4f27ebecf0415',
+                    'ca872fe7cb393ccb94a038d40510904df61a6cc6a0d487f74269fc5cd5f21773',
+                    'e3d1ce5502b2120a34f062b6a179578edc9331ae2838f2967cad1a19c3d783b8',
+                ],
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + ('loaf/1.2.7-physical-turning' if revision == 'source-archive' else revision))

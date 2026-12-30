@@ -1,4 +1,4 @@
-name: Physical turning 1.2.7 Build 21 Vectors
+name: Physical turning 1.2.7 Build 22 VR menu fix
 on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
@@ -50,7 +50,7 @@ jobs:
       - name: Compile Windows installer
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build21.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build21.cs physical\Installer.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:Build22.exe /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll physical\Build22.cs physical\Installer.cs
       - name: Test desktop viewer, eye offset, hands, co-op, body alignment and movement regressions
         shell: cmd
         run: |
@@ -59,7 +59,7 @@ jobs:
             cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
             %%T.exe || exit /b 1
           )
-          cl /nologo /EHsc /std:c++17 /W4 /Isrc\launcher /Isrc\setup src\tests\body_lock_schema_test.cpp /Fe:body_lock_schema_test.exe || exit /b 1
+          cl /nologo /EHsc /std:c++17 /O2 /W4 /Isrc\launcher /Isrc\setup src\tests\body_lock_schema_test.cpp /Fe:body_lock_schema_test.exe || exit /b 1
       - name: Render and verify the desktop pixel shader on D3D11 WARP
         shell: cmd
         run: |
@@ -105,9 +105,9 @@ jobs:
           exit $LASTEXITCODE
       - name: Verify and package
         run: python physical/pack.py
-      - name: Check Build 21 settings, embedded pixel shader and co-op
-        run: python physical/verify21.py
-      - name: Verify VR Comfort defaults, live controls, visibility and saved zero values
+      - name: Check Build 22 settings, embedded pixel shader and co-op
+        run: python physical/verify22.py
+      - name: Verify all VR Comfort menu sections, defaults, live controls and saved zeros
         shell: cmd
         run: body_lock_schema_test.exe physical-build\launcher_schema.json
       - name: Test the compiled window, installation, upgrades and rollback
@@ -119,6 +119,6 @@ jobs:
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: DyingLightVR-1.2.7-Build21-Vectors-Win64
+          name: DyingLightVR-1.2.7-Build22-Win64
           path: physical-build/
           if-no-files-found: error

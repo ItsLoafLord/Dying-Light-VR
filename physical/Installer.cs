@@ -49,6 +49,8 @@ internal sealed class Installer
         public string build18 { get; set; }
         public string build19 { get; set; }
         public string build20 { get; set; }
+        public string build21 { get; set; }
+        public string[] other21 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -58,9 +60,9 @@ internal sealed class Installer
     {
         meta = new JavaScriptSerializer().Deserialize<Manifest>(
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
-        if (meta == null || meta.build != "21" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+        if (meta == null || meta.build != "22" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 21 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 22 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -89,7 +91,7 @@ internal sealed class Installer
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var client = new WebClient())
         {
-            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build21/1.2.7";
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build22/1.2.7";
             // The stock launcher treats release.txt as the availability signal.
             foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
             {
@@ -136,16 +138,41 @@ internal sealed class Installer
 
     private int BuildNumber(string hash)
     {
-        // Two early builds had more than one released package.
+        // Multiple verified packages can share a build number.
+        if (meta.other21 != null && meta.other21.Any(value => Equal(hash, value))) return 21;
         if (Equal(hash, meta.installer02)) return 2;
         if (Equal(hash, meta.preview09)) return 9;
         string[] builds = {
             meta.build01, meta.original02, meta.build03, meta.build04, meta.build05,
             meta.build06, meta.build07, meta.build08, meta.build09, meta.build10,
             meta.build11, meta.build12, meta.build13, meta.build14, meta.build15,
-            meta.build16, meta.build17, meta.build18, meta.build19, meta.build20, meta.layer
+            meta.build16, meta.build17, meta.build18, meta.build19, meta.build20, meta.build21, meta.layer
         };
         return 1 + Array.FindIndex(builds, value => Equal(hash, value));
+    }
+
+    // Local builds have a unique linker timestamp. Accept a local 21
+    // upgrade only when both installer identities match the on-disk layer
+    // and its full launcher schema is the same as 22 after substituting the
+    // DLL identity field. The original stock backup must also pass as usual.
+    private bool MatchingLocal21(string dir, string dll, string recorded, string current)
+    {
+        if (!Equal(recorded, current)) return false;
+        var oldPath = Path.Combine(dir, "launcher_schema.json");
+        var nextPath = Path.Combine(Bundle, "launcher_schema.json");
+        if (!File.Exists(oldPath) || !File.Exists(nextPath) ||
+            new FileInfo(oldPath).Length != new FileInfo(nextPath).Length) return false;
+        Verify(nextPath, meta.schema);
+        var installed = File.ReadAllText(oldPath, Utf8);
+        var supplied = File.ReadAllText(nextPath, Utf8);
+        var key = new Regex(@"""dll_md5""\s*:\s*""([0-9a-fA-F]{32})""");
+        var match = key.Matches(installed);
+        var target = key.Matches(supplied);
+        if (match.Count != 1 || target.Count != 1) return false;
+        var identity = match[0].Groups[1];
+        if (!Equal(identity.Value, Digest(dll, true))) return false;
+        var same = installed.Remove(identity.Index, identity.Length).Insert(identity.Index, target[0].Groups[1].Value);
+        return String.Equals(same, supplied, StringComparison.Ordinal);
     }
 
     private void CheckBackup(string backup, int previous)
@@ -311,18 +338,20 @@ internal sealed class Installer
         bool repaired = hasBackup && !Equal(recorded, current);
         if (hasBackup)
         {
+            if (previous == 0 && !restore && MatchingLocal21(dir, dll, recorded, current))
+                previous = 21;
             CheckBackup(backup, previous);
             if (repaired && (previous < 2 || !VerifiedRepair(dir, backup, current)))
                 throw new InvalidDataException("The installed DLL matches neither the backup marker nor a verified 1.2.7 Repair. No files changed.");
         }
         else if (!Equal(Digest(dll, true), meta.stock))
             throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
-        bool installed = previous == 21 && !repaired;
+        bool installed = previous == 22 && !repaired;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
             if (!hasBackup || previous < 2)
-                throw new InvalidDataException("A complete installation of Builds 02 to 21 and its original backup are required.");
+                throw new InvalidDataException("A complete installation of Builds 02 to 22 and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -339,7 +368,7 @@ internal sealed class Installer
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
         if (installed && !useDefaults)
-            return "Build 21 is already installed. Adjust your settings in VR Comfort.";
+            return "Build 22 is already installed. Adjust your settings in VR Comfort.";
 
         var newDll = Path.Combine(Bundle, Files[0]);
         var schema = Path.Combine(Bundle, "launcher_schema.json");
@@ -349,7 +378,7 @@ internal sealed class Installer
         var binds = Path.Combine(root, Files[3]);
         var settings = Settings(cfg, useDefaults, previous == 9);
         if (installed && ReadOptional(cfg) == settings)
-            return "Build 21 VR Comfort defaults already active.";
+            return "Build 22 VR Comfort defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
         string source = (repaired ? "repaired-" : "") + previous.ToString("00");
@@ -358,7 +387,7 @@ internal sealed class Installer
         try
         {
             File.WriteAllText(cfg, settings, Utf8);
-            if (installed) return "Build 21 VR Comfort defaults applied. Your previous settings are in " + snapshot;
+            if (installed) return "Build 22 VR Comfort defaults applied. Your previous settings are in " + snapshot;
             File.WriteAllText(binds, controls, Utf8);
             File.Copy(schema, Path.Combine(root, Files[1]), true);
             File.Copy(newDll, dll, true);
@@ -373,7 +402,7 @@ internal sealed class Installer
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return (repaired ? "Reapplied Build 21 after 1.2.7 Repair. " : "Build 21 installed. ") +
+        return (repaired ? "Reapplied Build 22 after 1.2.7 Repair. " : "Build 22 installed. ") +
             (useDefaults ? "VR Comfort defaults applied." :
             previous == 9 ? "Independent eye position switched off. Other settings kept." :
             "Saved settings kept.") + " Adjust settings in VR Comfort. Skip Repair and Update.";

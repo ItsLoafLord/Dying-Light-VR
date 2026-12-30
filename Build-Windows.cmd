@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
-echo Dying Light VR - Build the Windows x64 Vectors package from source
+echo Dying Light VR - Build the Windows x64 package from source
 echo Close Dying Light and its launcher before building.
 echo The tests use temporary folders. The build does not install the mod.
 echo.

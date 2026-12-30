@@ -1,5 +1,8 @@
 // Exercise the release launcher's own parser and edit path on the packaged schema.
 #include "launcher_schema.h"
+#include "../ovr2xr/comfort_groups.h"
+#include <cstring>
+#include <set>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -16,6 +19,30 @@ int main(int argc, char** argv)
     std::vector<SchemaRow> rows;
     std::string md5, why;
     if (!ParseSchema(schema, &rows, &md5, &why)) { std::cerr << why << '\n'; return 1; }
+    // The launcher groups are parsed from source by pack.py. Walk the
+    // compiled C++ table too, in the same order as the first headset open.
+    std::set<std::string> seen;
+    size_t rowIndex = 1; // The advanced toggle precedes the first section.
+    size_t sectionIndex = 0;
+    const size_t expected[] = {6, 5, 5, 9, 5, 11, 8, 3, 8, 6, 2};
+    for (const auto& section : dlvr::comfortui::sections) {
+        CHECK(section.title && *section.title && sectionIndex < 11);
+        size_t count = 0;
+        for (const char* key : section.keys) {
+            if (!key) break;
+            CHECK(*key && rowIndex < rows.size());
+            CHECK(std::strcmp(rows[rowIndex].key.c_str(), key) == 0);
+            CHECK(seen.insert(key).second);
+            CHECK(rows[rowIndex].tab == "comfort");
+            if (section.advanced) CHECK(rows[rowIndex].showIfKey == "overlay_advanced");
+            ++rowIndex;
+            ++count;
+        }
+        CHECK(count == expected[sectionIndex]);
+        ++sectionIndex;
+    }
+    CHECK(sectionIndex == 11 && seen.size() == 68 && seen.count("mirror") == 1);
+    std::cout << "Checked all 68 menu keys in 11 compiled VR Comfort sections.\n";
     const auto* lean = FindRow(rows, "comfort_body_lock_lean_cm");
     const auto* room = FindRow(rows, "roomscale_enable");
     CHECK(lean && room && lean->tab == "comfort" && lean->section == "main");
@@ -225,5 +252,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 21 eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 22 menu, eye offset, desktop viewer, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

@@ -2537,19 +2537,25 @@ struct ComfortLayout {
         int count = 0;
         const Setting* all = AllSettings(count);
         grouped.resize(count);
+        int mapped = 0;
         for (const auto& section : comfortui::sections) {
             auto& indices = rows.emplace_back();
             for (const char* key : section.keys) {
+                if (!key) { break; }
                 for (int i = 0; i < count; ++i) {
-                    if (strcmp(all[i].key, key) != 0) { continue; }
-                    if (!all[i].locked && TabForSetting(all[i]) == Tab::Comfort) {
+                    if (!all[i].key || strcmp(all[i].key, key) != 0) { continue; }
+                    // The mirror toggle remains on Anti-Aliasing and is also
+                    // the master switch beside the VR Comfort viewer sliders.
+                    if (!all[i].locked && (TabForSetting(all[i]) == Tab::Comfort || strcmp(key, "mirror") == 0)) {
                         indices.push_back(i);
                         grouped[i] = true;
+                        ++mapped;
                     }
                     break;
                 }
             }
         }
+        LOG("overlay: [MENU22] mapped %d settings across %d VR Comfort sections", mapped, static_cast<int>(rows.size()));
     }
 };
 
@@ -5603,6 +5609,11 @@ void OverlayShutdown()
     if (!g.initialised) {
         return;
     }
+    if (g.titleList) {
+        IM_DELETE(g.titleList);
+        g.titleList = nullptr;
+    }
+    g.titleTried = false;
     if (g.sphereList) {   // the holster sphere's draw list points at this context's shared data: free it first
         IM_DELETE(g.sphereList);
         g.sphereList = nullptr;
@@ -5690,6 +5701,7 @@ void OverlayShutdown()
         }
     }
     g.rtvs9.clear();
+    g.images9.clear();
     if (g.swapchain9 != XR_NULL_HANDLE && xrDestroySwapchain_) {
         xrDestroySwapchain_(g.swapchain9);
         g.swapchain9 = XR_NULL_HANDLE;

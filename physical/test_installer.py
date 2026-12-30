@@ -106,7 +106,7 @@ def profile():
     assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
     assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
     settings = json.loads(read(schema))['settings']
-    assert meta['build'] == '21'
+    assert meta['build'] == '22'
     recommended = {
         'comfort_body_alignment_pct': '100',
         'comfort_body_alignment_return_ms': '120',
@@ -218,7 +218,7 @@ def profile():
     assert meta['build18'] == 'e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604'
     assert meta['build19'] == '5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44'
     assert meta['build20'] == '5664b4fbb7b36371218c6cf4a23939cd916cea324c6913df213429b142f2930c'
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17', 'build18', 'build19', 'build20'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10', 'build11', 'build12', 'build13', 'build14', 'build15', 'build16', 'build17', 'build18', 'build19', 'build20', 'build21'):
         version = int(previous[-2:])
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
@@ -245,12 +245,18 @@ def profile():
             write(cfg, read(cfg) + animation_edits)
         if version >= 20:
             write(cfg, read(cfg) + hand_edits + 'cam_eye_forward=1.15\n')
+        if version >= 21:
+            write(cfg, read(cfg) + viewer_edits + 'overlay_advanced=1\n')
         if version >= 18:
             write(cfg, read(cfg) + position_edits + 'comfort_body_follows_head=1\n')
             previous_settings = read(cfg).splitlines()
         saved = digest(cfg)
         run(exe, '--install', game)
-        assert all(key not in read(cfg) for key, *_ in viewer)  # Inherit new defaults.
+        if version >= 21:
+            assert set(viewer_edits.splitlines()) <= set(read(cfg).splitlines())
+            assert 'overlay_advanced=1' in read(cfg)
+        else:
+            assert all(key not in read(cfg) for key, *_ in viewer)  # Inherit new defaults.
         if version >= 20:
             assert set(hand_edits.splitlines()) <= set(read(cfg).splitlines())
             assert 'cam_eye_forward=1.15' in read(cfg) and 'mirror=1' in read(cfg)
@@ -307,6 +313,34 @@ def profile():
         assert 'comfort_bob_pct=0' in read(cfg) and 'comfort_sway_pct=0' in read(cfg)
         assert meta[previous] in {digest(p) for p in config.glob(f'PhysicalTurning-{previous[-2:]}-*/LibOVRRT64_1.dll')}
         assert digest(backup / dll.name) == original[dll]
+    # An alternate 21 with its own matching marker must upgrade, not be
+    # treated as the same DLL as the new build.
+    write(dll, 'simulated alternate 21')
+    meta['other21'].append(digest(dll))
+    write(manifest, json.dumps(meta))
+    write(ready, digest(dll))
+    run(exe, '--install', game)
+    assert digest(dll) == meta['layer'] == read(ready)
+    assert set(viewer_edits.splitlines()) <= set(read(cfg).splitlines())
+    # A local 21 has a linker-specific hash. The installed schema, DLL
+    # identity and ready marker must agree before allowing this upgrade.
+    write(dll, 'simulated local 21')
+    write(ready, digest(dll))
+    current_schema = read(schema)
+    assert current_schema.count(doc_hash := json.loads(current_schema)['dll_md5']) == 1
+    run(exe, '--install', game, refused=True)  # wrong DLL identity in the schema
+    local_schema = current_schema.replace(doc_hash, digest(dll, 'md5'))
+    write(schema, local_schema.replace('comfort_desktop_run_pct', 'comfort_desktop_bad_pct'))
+    run(exe, '--install', game, refused=True)  # correct identity, mismatched rows
+    write(schema, local_schema)
+    write(ready, 'f' * 64)
+    run(exe, '--install', game, refused=True)  # wrong backup marker
+    write(ready, digest(dll))
+    before_local = read(cfg).splitlines()
+    run(exe, '--install', game)
+    assert digest(dll) == meta['layer'] == read(ready)
+    assert digest(schema) == meta['schema'] and read(cfg).splitlines() == before_local
+    assert digest(backup / dll.name) == original[dll]
     # An ordinary reinstall keeps explicit settings, including zeros.
     # Set these explicitly before Repair so even a fresh stock schema cannot lose them.
     write(cfg, read(cfg) + 'comfort_body_alignment_pct=0\ncomfort_crouch_blend_ms=0\ncomfort_animation_lock=0\ncomfort_stand_follow_ms=0\ncomfort_direction_deg=0\n'
@@ -350,7 +384,7 @@ def profile():
     assert_refused(release, read(release).replace('1.2.7', '1.2.8'))
     assert_refused(release, read(release).replace(meta['stock'], '0' * 32))
     originals = {p: digest(p) for p in backup.iterdir() if p != ready}
-    for version in ('20', '21'):
+    for version in ('20', '22'):
         shutil.copyfile(stock, dll)
         write(schema, 'simulated reverted schema')
         before = {p.name: digest(p) for p in (dll, cfg, binds, schema)}
@@ -362,11 +396,11 @@ def profile():
         assert digest(dll) == read(ready) == meta['layer'] and digest(schema) == meta['schema']
         assert sorted(read(cfg).splitlines()) == values
         assert all(digest(p) == value for p, value in originals.items())
-    # Apply the optional profile on an existing 21 and upgrades from 08 through 20.
+    # Apply the optional profile on an existing 22 and upgrades from 08 through 21.
     # Include duplicate and mixed-case old settings to check last-value behavior.
     untouched = ['overlay_advanced=1', 'mirror=0', 'cam_eye_forward=1.15', 'roomscale_enable=0', 'comfort_deadzone_crouch_deg=2', 'rig_arm_fit_follow_cm=3', 'rig_arm_fit_shoulder_cm=8']
-    for previous in ('21', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20'):
-        if previous != '21':
+    for previous in ('22', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21'):
+        if previous != '22':
             write(dll, 'simulated build' + previous)
             write(ready, meta['build' + previous])
         write(cfg, '\n'.join(untouched) + '\ncomfort_walk_follow_ms=5\ncomfort_sprint_follow_ms=5\n'
@@ -384,9 +418,9 @@ def profile():
         assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous}-*/ovr2xr.txt')}
         expected = untouched + ['comfort_body_follows_head=1'] + [f'{k}={v}' for k, v in recommended.items()]
         assert sorted(read(cfg).splitlines()) == sorted(expected)
-        snapshots = set(config.glob('PhysicalTurning-21-*'))
+        snapshots = set(config.glob('PhysicalTurning-22-*'))
         run(exe, '--install-defaults', game)
-        assert set(config.glob('PhysicalTurning-21-*')) == snapshots
+        assert set(config.glob('PhysicalTurning-22-*')) == snapshots
         assert digest(backup / dll.name) == original[dll]
     # An unchanged defaults profile should not skip reinstalling a repaired DLL.
     saved = digest(cfg)
@@ -478,7 +512,7 @@ def launcher():
     assert digest(dll) == stock and digest(dll, 'md5') == meta['stock'].lower()
     assert not backup.exists()
     check_data()
-    print('Official download, stock install, Build 21, flat co-op, return to VR, Repair, reapply and restore passed.')
+    print('Official download, stock install, Build 22, flat co-op, return to VR, Repair, reapply and restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -488,7 +522,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 21')
-    exe, manifest = bundle / 'Build21.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 22')
+    exe, manifest = bundle / 'Build22.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

@@ -1,12 +1,13 @@
 #pragma once
-#include <initializer_list>
 
 namespace dlvr::comfortui {
 
 struct Section {
     const char* title;
     bool advanced;
-    std::initializer_list<const char*> keys;
+    // Store pointers in the section itself. There is no initializer_list
+    // backing array to outlive. Reserve a null slot even in the longest row.
+    const char* keys[12];
 };
 
 // physical/pack.py also reads this table. Keep the same order and Basic /
@@ -58,5 +59,20 @@ inline constexpr Section sections[] = {
         "comfort_correction_log", "comfort_motion_trace"
     }},
 };
+
+constexpr bool WellFormed()
+{
+    for (const auto& section : sections) {
+        if (!section.title || !section.title[0] || !section.keys[0]) { return false; }
+        bool ended = false;
+        for (const char* key : section.keys) {
+            if (!key) { ended = true; continue; }
+            if (ended || !key[0]) { return false; }
+        }
+        if (!ended) { return false; }
+    }
+    return true;
+}
+static_assert(WellFormed(), "VR Comfort sections require contiguous keys and a terminating null");
 
 } // namespace dlvr::comfortui
