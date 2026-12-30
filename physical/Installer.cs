@@ -47,6 +47,7 @@ internal sealed class Installer
         public string build16 { get; set; }
         public string build17 { get; set; }
         public string build18 { get; set; }
+        public string build19 { get; set; }
         public Dictionary<string,string> upstream { get; set; }
     }
 
@@ -56,9 +57,9 @@ internal sealed class Installer
     {
         meta = new JavaScriptSerializer().Deserialize<Manifest>(
             File.ReadAllText(Path.Combine(Bundle, "build.json"), Utf8));
-        if (meta == null || meta.build != "19" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
+        if (meta == null || meta.build != "20" || meta.upstream == null || !meta.upstream.ContainsKey(Launcher) ||
             !meta.upstream.ContainsKey("files.zip") || !meta.upstream.ContainsKey("release.txt"))
-            throw new InvalidDataException("Extract the complete Build 19 ZIP to a new folder.");
+            throw new InvalidDataException("Extract the complete Build 20 ZIP to a new folder.");
     }
 
     private static bool Equal(string a, string b)
@@ -87,7 +88,7 @@ internal sealed class Installer
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         using (var client = new WebClient())
         {
-            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build19/1.2.7";
+            client.Headers[HttpRequestHeader.UserAgent] = "DyingLightVR-Build20/1.2.7";
             // The stock launcher treats release.txt as the availability signal.
             foreach (var item in meta.upstream.OrderBy(entry => entry.Key == "release.txt" ? 1 : 0))
             {
@@ -132,17 +133,43 @@ internal sealed class Installer
         return Path.Combine(folder, Path.GetFileName(item));
     }
 
-    private static void CheckBackup(string backup, string current, string stock)
+    private int BuildNumber(string hash)
     {
-        if (!Equal(ReadOptional(Path.Combine(backup, "ready")).Trim(), current) ||
-            !File.Exists(CopyPath(backup, Files[0])) || !Equal(Digest(CopyPath(backup, Files[0]), true), stock))
-            throw new InvalidDataException("Backup does not match this installation. No files changed.");
+        // Two early builds had more than one released package.
+        if (Equal(hash, meta.installer02)) return 2;
+        if (Equal(hash, meta.preview09)) return 9;
+        string[] builds = {
+            meta.build01, meta.original02, meta.build03, meta.build04, meta.build05,
+            meta.build06, meta.build07, meta.build08, meta.build09, meta.build10,
+            meta.build11, meta.build12, meta.build13, meta.build14, meta.build15,
+            meta.build16, meta.build17, meta.build18, meta.build19, meta.layer
+        };
+        return 1 + Array.FindIndex(builds, value => Equal(hash, value));
+    }
+
+    private void CheckBackup(string backup, int previous)
+    {
+        var original = CopyPath(backup, Files[0]);
+        if (previous == 0 || !File.Exists(original) || !Equal(Digest(original, true), meta.stock))
+            throw new InvalidDataException("Backup does not match a known installation. No files changed.");
         foreach (var item in Files)
         {
             var saved = CopyPath(backup, item);
             if (File.Exists(saved) == File.Exists(saved + ".absent"))
                 throw new InvalidDataException("Incomplete original backup for " + item + ". No files changed.");
         }
+    }
+
+    private bool VerifiedRepair(string dir, string backup, string current)
+    {
+        // Repair in 1.2.7 restores the official DLL without updating our backup marker.
+        // Check both the original bytes and the launcher's own installed release manifest.
+        var release = ReadOptional(Path.Combine(dir, "launcher_release.txt"));
+        var headers = Regex.Matches(release, @"(?m)^# release=([^\r\n]*)\r?$");
+        var layers = Regex.Matches(release, @"(?im)^(\S+)[ \t]+LibOVRRT64_1\.dll[ \t]*\r?$");
+        return headers.Count == 1 && headers[0].Groups[1].Value == "1.2.7" &&
+            layers.Count == 1 && Equal(layers[0].Groups[1].Value, meta.stock) &&
+            Equal(current, Digest(CopyPath(backup, Files[0])));
     }
 
     private static void Snapshot(string root, string folder, string digest)
@@ -203,6 +230,10 @@ internal sealed class Installer
         "comfort_chest_stability_ms=80",
         "comfort_jump_blend_ms=120",
         "comfort_reach_assist_cm=4",
+        "comfort_free_reach_cm=2",
+        "comfort_climb_reach_cm=2",
+        "comfort_holster_entry_pct=50",
+        "comfort_holster_dwell_ms=80",
         "comfort_elbow_stability=1",
         "comfort_body_alignment_pct=100",
         "comfort_body_alignment_return_ms=120",
@@ -256,38 +287,32 @@ internal sealed class Installer
         var ready = Path.Combine(backup, "ready");
         var dll = Path.Combine(root, Files[0]);
         var record = ReadOptional(Path.Combine(dir, "launcher_installed.txt"));
-        if (!Regex.IsMatch(record, @"(?m)^release=1\.2\.7\s*$") || Regex.IsMatch(record, @"(?m)^mode=flat(?:coop)?\s*$") ||
-            !File.Exists(dll) ||
+        var releases = Regex.Matches(record, @"(?m)^release=([^\r\n]*)\r?$");
+        var modes = Regex.Matches(record, @"(?m)^mode=([^\r\n]*)\r?$");
+        if (releases.Count != 1 || releases[0].Groups[1].Value != "1.2.7" ||
+            modes.Count != 1 || modes[0].Groups[1].Value != "vr" || !File.Exists(dll) ||
             File.Exists(Path.Combine(dir, "flat_off", Files[0])))
             throw new InvalidDataException("Install the official 1.2.7 release first. If the last launch was flat, launch in VR once and close the game and launcher.");
 
         var current = Digest(dll);
         bool hasBackup = Directory.Exists(backup);
-        if (hasBackup) CheckBackup(backup, current, meta.stock);
-        bool is02 = Equal(current, meta.original02) || Equal(current, meta.installer02);
-        bool is03 = Equal(current, meta.build03);
-        bool is04 = Equal(current, meta.build04);
-        bool is05 = Equal(current, meta.build05);
-        bool is06 = Equal(current, meta.build06);
-        bool is07 = Equal(current, meta.build07);
-        bool is08 = Equal(current, meta.build08);
-        bool is09 = Equal(current, meta.preview09) || Equal(current, meta.build09);
-        bool is10 = Equal(current, meta.build10);
-        bool is11 = Equal(current, meta.build11);
-        bool is12 = Equal(current, meta.build12);
-        bool is13 = Equal(current, meta.build13);
-        bool is14 = Equal(current, meta.build14);
-        bool is15 = Equal(current, meta.build15);
-        bool is16 = Equal(current, meta.build16);
-        bool is17 = Equal(current, meta.build17);
-        bool is18 = Equal(current, meta.build18);
-        bool is19 = Equal(current, meta.layer);
-        bool prior = is02 || is03 || is04 || is05 || is06 || is07 || is08 || is09 || is10 || is11 || is12 || is13 || is14 || is15 || is16 || is17 || is18;
+        var recorded = ReadOptional(ready).Trim();
+        int previous = BuildNumber(recorded);
+        bool repaired = hasBackup && !Equal(recorded, current);
+        if (hasBackup)
+        {
+            CheckBackup(backup, previous);
+            if (repaired && (previous < 2 || !VerifiedRepair(dir, backup, current)))
+                throw new InvalidDataException("The installed DLL matches neither the backup marker nor a verified 1.2.7 Repair. No files changed.");
+        }
+        else if (!Equal(Digest(dll, true), meta.stock))
+            throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
+        bool installed = previous == 20 && !repaired;
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         if (restore)
         {
-            if (!hasBackup || !(prior || is19))
-                throw new InvalidDataException("A complete installation of Builds 02 to 19 and its original backup are required.");
+            if (!hasBackup || previous < 2)
+                throw new InvalidDataException("A complete installation of Builds 02 to 20 and its original backup are required.");
             var undo = Path.Combine(dir, "PhysicalTurning-before-restore-" + stamp);
             Snapshot(root, undo, current);
             try
@@ -303,10 +328,8 @@ internal sealed class Installer
             }
             return "Restored the original 1.2.7 files. A copy of the previous profile is in " + undo;
         }
-        if (hasBackup && is19 && !useDefaults)
-            return "Build 19 is already installed. Adjust your torso, movement and camera in VR Comfort.";
-        if (hasBackup ? !(prior || is19 || Equal(current, meta.build01)) : !Equal(Digest(dll, true), meta.stock))
-            throw new InvalidDataException("Expected official 1.2.7 or a previous build with its original backup. No files changed.");
+        if (installed && !useDefaults)
+            return "Build 20 is already installed. Adjust your settings in VR Comfort.";
 
         var newDll = Path.Combine(Bundle, Files[0]);
         var schema = Path.Combine(Bundle, "launcher_schema.json");
@@ -314,18 +337,18 @@ internal sealed class Installer
         Verify(schema, meta.schema);
         var cfg = Path.Combine(root, Files[2]);
         var binds = Path.Combine(root, Files[3]);
-        var settings = Settings(cfg, useDefaults, is09);
-        if (is19 && ReadOptional(cfg) == settings)
-            return "Build 19 movement defaults already active.";
+        var settings = Settings(cfg, useDefaults, previous == 9);
+        if (installed && ReadOptional(cfg) == settings)
+            return "Build 20 VR Comfort defaults already active.";
         var controls = Updated(binds, @"^[ \t]*_ACTION_ROTATE_(LEFT|RIGHT)\b[^\r\n]*(?:\r?\n|$)",
             "_ACTION_ROTATE_LEFT - -\r\n_ACTION_ROTATE_RIGHT - -");
-        string previous = is19 ? "19" : is18 ? "18" : is17 ? "17" : is16 ? "16" : is15 ? "15" : is14 ? "14" : is13 ? "13" : is12 ? "12" : is11 ? "11" : is10 ? "10" : is09 ? "09" : is08 ? "08" : is07 ? "07" : is06 ? "06" : is05 ? "05" : is04 ? "04" : is03 ? "03" : is02 ? "02" : "01";
-        var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-" + previous + "-" + stamp) : backup;
+        string source = (repaired ? "repaired-" : "") + previous.ToString("00");
+        var snapshot = hasBackup ? Path.Combine(dir, "PhysicalTurning-" + source + "-" + stamp) : backup;
         Snapshot(root, snapshot, current);
         try
         {
             File.WriteAllText(cfg, settings, Utf8);
-            if (is19) return "Build 19 movement defaults applied. Your previous settings are in " + snapshot;
+            if (installed) return "Build 20 VR Comfort defaults applied. Your previous settings are in " + snapshot;
             File.WriteAllText(binds, controls, Utf8);
             File.Copy(schema, Path.Combine(root, Files[1]), true);
             File.Copy(newDll, dll, true);
@@ -336,13 +359,13 @@ internal sealed class Installer
         catch
         {
             Recover(root, snapshot);
-            if (hasBackup) File.WriteAllText(ready, current, Utf8);
+            if (hasBackup) File.WriteAllText(ready, recorded, Utf8);
             else Directory.Move(backup, Path.Combine(dir, "PhysicalTurning-failed-" + stamp));
             throw;
         }
-        return (useDefaults ? "Build 19 installed with movement defaults." :
-            is09 ? "Build 19 installed. Independent eye position switched off. Other settings kept." :
-            "Build 19 installed. Saved movement settings kept.") +
-            " Adjust your torso, movement and camera in VR Comfort. Skip Repair and Update.";
+        return (repaired ? "Reapplied Build 20 after 1.2.7 Repair. " : "Build 20 installed. ") +
+            (useDefaults ? "VR Comfort defaults applied." :
+            previous == 9 ? "Independent eye position switched off. Other settings kept." :
+            "Saved settings kept.") + " Adjust settings in VR Comfort. Skip Repair and Update.";
     }
 }

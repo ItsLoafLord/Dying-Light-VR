@@ -26,6 +26,10 @@ struct Settings {
     int jumpBlendMs = 120;
     int reachAssistCm = 4;
     bool elbowStability = true;
+    int freeReachCm = 2;
+    int climbReachCm = 2;
+    int holsterEntryPct = 50;
+    int holsterDwellMs = 80;
     bool directPelvis = true;
     int hipCenterPct = 100;
     int chestClearanceCm = 18;

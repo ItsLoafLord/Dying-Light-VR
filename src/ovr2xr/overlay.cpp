@@ -30,6 +30,8 @@
 #include "watchwrite.h"
 #include "settings.h"
 #include "roomscale.h"
+#include "comfort_groups.h"
+#include "ground_anchor.h"
 #include "uipanel.h"      // UiHudPanel / uipanel::HudRecentre - the "Re-centre the HUD panel" button; WheelFrame (the fists badge)
 #include "fistswap.h"     // FistSwapBadges - the weapon wheel's fists + drop badges (traces 20261202_1545 / _1640)
 #include "wheel_logic.h"  // the fists badge's geometry (shared with holster.cpp's hit test)
@@ -2507,6 +2509,50 @@ void DrawWeaponOffsetRows()
     }
 }
 
+// Report configuration conflicts only. A valid setup can still be waiting
+// for calibration or temporarily yielding to a grab, jump or cutscene.
+const char* PositionLockConflict()
+{
+    const auto& cfg = physical::tuning;
+    if (!cfg.bodyPositionLock || (cfg.lockPosition() && physical::UseGroundAnchor(cfg, RoomscaleEnable, ComfortBodyLock))) {
+        return nullptr;
+    }
+    if (RoomscaleEnable && !ComfortBodyLock) { return "Turn on Body Lock or turn off Roomscale."; }
+    if (!cfg.vrTorso) { return "Turn on Independent VR torso under Torso rotation."; }
+    if (!cfg.groundAnchor) { return "Turn on Grounded camera under Grounded camera & transitions."; }
+    if (cfg.eyeAnchor) { return "Turn off Independent eye position under Grounded camera & transitions."; }
+    if (!cfg.lockAnimation) { return "Turn on Camera animation lock under Camera stabilization."; }
+    if (cfg.strength <= 0) { return "Raise Camera stabilization above zero."; }
+    if (cfg.alignmentPct <= 0) { return "Raise Body Alignment Strength above zero under Body centering."; }
+    return "Raise side-to-side or forward/back centering above zero under Body centering.";
+}
+
+// The registry is stable. Resolve keys once so the menu only visits the
+// requested rows, preserving each row's original ID and live edit behavior.
+struct ComfortLayout {
+    std::vector<std::vector<int>> rows;
+    std::vector<bool> grouped;
+    ComfortLayout()
+    {
+        int count = 0;
+        const Setting* all = AllSettings(count);
+        grouped.resize(count);
+        for (const auto& section : comfortui::sections) {
+            auto& indices = rows.emplace_back();
+            for (const char* key : section.keys) {
+                for (int i = 0; i < count; ++i) {
+                    if (strcmp(all[i].key, key) != 0) { continue; }
+                    if (!all[i].locked && TabForSetting(all[i]) == Tab::Comfort) {
+                        indices.push_back(i);
+                        grouped[i] = true;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+};
+
 void DrawComfortTab()
 {
     // The menu-panel settings (every key starting ui_panel_) are drawn in their own node below, not in the tab's flat list
@@ -2535,18 +2581,40 @@ void DrawComfortTab()
         }
         return false;
     };
-    char nodeId[16];
-    _snprintf_s(nodeId, sizeof(nodeId), _TRUNCATE, "tab%d", static_cast<int>(Tab::Comfort));
-    // 2026-11-13: the ui_ keys are the HUD tab's now (TabForSetting files them as Tab::Hud) - the "UI Master Control" node is gone.
-    ImGui::TextWrapped("Turn physically. Movement direction sets how far you can glance without steering. Weapon body follow keeps holsters aligned while armed.");
-    const int drawn = DrawLiveThenSettled(nodeId, true, [&](const Setting& st) {
-        if (dlvr::ComfortBodyLock && strcmp(st.key, "roomscale_enable") == 0) { return false; }
-        if (!dlvr::ComfortBodyLock && strcmp(st.key, "comfort_body_lock_lean_cm") == 0) { return false; }
-        return TabForSetting(st) == Tab::Comfort && !isSteady(st) && !isRig(st);
-    });
-    if (drawn == 0) {
-        ImGui::TextDisabled("Nothing here yet.");
+    static const ComfortLayout layout;
+    int registryCount = 0;
+    const Setting* registry = AllSettings(registryCount);
+    ImGui::TextWrapped("Turn physically. Movement direction sets how far you can glance without steering.");
+    if (!OverlayAdvanced()) {
+        ImGui::TextWrapped("Press Basic + for body, turning, camera and diagnostic settings.");
     }
+    for (size_t n = 0; n < layout.rows.size(); ++n) {
+        const auto& section = comfortui::sections[n];
+        if (layout.rows[n].empty()) { continue; }
+        if (section.advanced) {
+            if (!OverlayAdvanced() || !MenuSection(section.title, section.title, true)) { continue; }
+        } else {
+            MenuHeading(section.title);
+        }
+        for (int i : layout.rows[n]) {
+            const Setting& st = registry[i];
+            if (ComfortBodyLock && strcmp(st.key, "roomscale_enable") == 0) { continue; }
+            if (!ComfortBodyLock && strcmp(st.key, "comfort_body_lock_lean_cm") == 0) { continue; }
+            DrawOneSetting(st, i);
+            if (strcmp(st.key, "comfort_body_position_lock") == 0) {
+                if (const char* why = PositionLockConflict()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1.0f));
+                    ImGui::TextWrapped("Body Position Lock is inactive. %s", why);
+                    ImGui::PopStyleColor();
+                }
+            }
+        }
+        if (section.advanced) { ImGui::TreePop(); }
+    }
+    // Leave stock and future settings accessible outside the custom groups.
+    DrawLiveThenSettled("comfort", true, [&](const Setting& st) {
+        return !layout.grouped[&st - registry] && TabForSetting(st) == Tab::Comfort && !isSteady(st) && !isRig(st);
+    });
     ImGui::Spacing();
     if (MenuSection("Hands & Arms", "hands_arms", true)) {   // closed by default, like Hand Steadiness
         // 2026-11-16, Jay: "I also want those toggles to only show if advanced is on" (trace

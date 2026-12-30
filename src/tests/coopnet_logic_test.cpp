@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 
 using namespace dlvr::coop;
 
@@ -641,10 +642,50 @@ void BodyFrameMatchesSolve()
     }
 }
 
+// Exercise both directions using the packaged layer's actual PE timestamp.
+// A different build can never refresh a peer's last valid pose.
+void CheckPeerExchange(uint32_t build)
+{
+    constexpr uint32_t previous = 0x6B34B4C8u;
+    CHECK(build && build != previous);
+    for (int peer = 0; peer < 2; ++peer) {
+        JitterBuffer receiver;
+        receiver.SetParams(500.f, 150.f, 0.f);
+        uint8_t buf[kMaxPacket]{};
+        PoseSample rendered{};
+        float weight = 0.f;
+        const float x = peer == 0 ? 2.f : -2.f;
+        for (uint32_t seq = 1; seq <= 120; ++seq) {
+            const double send = seq * 12.0;
+            const double arrived = send + (peer ? 41.0 : 23.0) + (seq % 4);
+            auto pose = MakeSample(seq, send, x);
+            pose.netId = 100 + peer;
+            pose.build = seq <= 40 || seq > 100 ? build : previous;
+            const size_t n = Pack(pose, buf, sizeof(buf));
+            PoseSample received{};
+            CHECK(n && Unpack(buf, n, &received));
+            const bool accepted = receiver.Accept(buf[0], received.build, build);
+            CHECK(accepted == (pose.build == build));
+            if (accepted) { receiver.Push(received, arrived); }
+            CHECK(receiver.Sample(arrived, &rendered, &weight));
+            if (seq == 40 || seq == 120) {
+                NEAR(weight, 1.f, 1e-4f);
+                NEAR(rendered.head[0], x, 1e-4f);
+                NEAR(rendered.hand[1][0], x + 20.f, 1e-4f);
+                CHECK(rendered.netId == pose.netId && rendered.build == build);
+            }
+            if (seq == 100) { NEAR(weight, 0.f, 1e-4f); }
+        }
+    }
+    std::printf("Pose loopback for %08X, protocol %u, checked both directions, mismatch timeout and recovery.\n",
+                static_cast<unsigned>(build), static_cast<unsigned>(kCoopProto));
+}
+
 }  // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2) { CheckPeerExchange(static_cast<uint32_t>(std::strtoul(argv[1], nullptr, 16))); }
     RUN(PackUnpackRoundTrip);
     RUN(UnpackRejectsShortAndWrongVersion);
     RUN(UnpackRejectsBadValues);

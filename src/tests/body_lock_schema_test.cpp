@@ -20,7 +20,25 @@ int main(int argc, char** argv)
     const auto* room = FindRow(rows, "roomscale_enable");
     CHECK(lean && room && lean->tab == "comfort" && lean->section == "main");
     CHECK(lean->type == "int" && lean->items.empty() && !lean->restart && !lean->locked);
+    const auto* advanced = FindRow(rows, "overlay_advanced");
+    const auto* hidden = FindRow(rows, "comfort_torso_twist_deg");
     std::string cfg = "roomscale_enable=1\r\n";
+    CHECK(advanced && hidden && advanced->type == "bool" && advanced->tab == "comfort");
+    CHECK(CurrentValue(*advanced, cfg) == "0" && Visible(*advanced, cfg, rows) && !Visible(*hidden, cfg, rows));
+    for (const char* key : {"comfort_free_reach_cm", "comfort_climb_reach_cm",
+                            "comfort_holster_entry_pct", "comfort_holster_dwell_ms"}) {
+        const auto* row = FindRow(rows, key);
+        CHECK(row && Visible(*row, cfg, rows));
+        auto test = ApplyEdits(cfg, rows, {{key,"999"}});
+        CHECK(CurrentValue(*row,test) == std::to_string(static_cast<int>(row->hi)));
+        test = ApplyEdits(test, rows, {{key,"-1"}});
+        CHECK(CurrentValue(*row,test) == "0");
+        test = ApplyEdits(test, rows, {{advanced->key, "1"}, {hidden->key,"23"}});
+        CHECK(Visible(*hidden,test,rows) && Visible(*row,test,rows) && CurrentValue(*row,test) == "0");
+        test = ApplyEdits(test, rows, {{advanced->key, "0"}});
+        CHECK(!Visible(*hidden,test,rows) && CurrentValue(*hidden,test) == "23" && CurrentValue(*row,test) == "0");
+    }
+    cfg = ApplyEdits(cfg, rows, {{advanced->key,"1"}});
     const auto* direction = FindRow(rows, "comfort_direction_deg");
     const auto* straight = FindRow(rows, "comfort_straight_deg");
     CHECK(direction && straight && direction->tab == "comfort" && direction->section == "main");
@@ -59,6 +77,10 @@ int main(int argc, char** argv)
         {"comfort_jump_blend_ms","120",300},
         {"comfort_reach_assist_cm","4",10},
         {"comfort_elbow_stability","1",1},
+        {"comfort_free_reach_cm","2",6},
+        {"comfort_climb_reach_cm","2",6},
+        {"comfort_holster_entry_pct","50",100},
+        {"comfort_holster_dwell_ms","80",300},
         {"comfort_direct_pelvis","1",1},
         {"comfort_hip_center_pct","100",100},
         {"comfort_chest_clearance_cm","18",25},
@@ -191,5 +213,5 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_distance_cm"),cfg) == "25");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_return_ms"),cfg) == "500");
     CHECK(CurrentValue(*FindRow(rows,"comfort_body_alignment_return_ms"),cfg) == "0");
-    std::cout << "Build 19 defaults, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
+    std::cout << "Build 20 defaults, reach and holster settings, Body Position Lock, animation controls, independent VR torso, calibration, parkour, diagnostics, body alignment, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

@@ -19,6 +19,7 @@
 #include "aimhook.h"      // FireAimFromBarrel - gates PublishBarrelBore
 #include "armfit.h"       // ArmFitWanted / ArmFitNote - the arm calibration (SPEC-ARM-FIT stage 1)
 #include "arm17.h"
+#include "reach20.h"
 #include "calibraw_logic.h"   // kRestAuthored - HandPostForSide's main-menu rest (trace 20261116_1126)
 #include "bodygrab.h"     // BodyGrabTick - grab bodies by hand, driven from HookTail (plan 2026-10-23-body-grab Task 3)
 #include "camogesture.h"  // CamoGestureTick - the camouflage gesture, right after BodyGrabTick (plan 2026-11-07-camouflage-gesture)
@@ -5766,7 +5767,7 @@ struct TrackingAnchor {
     float armYawDelta = 0; // corrected shoulder frame only, radians
     float freeTorso = 0;   // visual weight on a verified, unrestrained VR torso
 };
-bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original = nullptr);
+bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original = nullptr, bool nativeLedge = false);
 
 // ===== [ELEMMAP] - EVERY ELEMENT INDEX THE RIG USES, RESOLVED BY NAME PER MODEL (INV-268) =====
 //
@@ -10155,9 +10156,14 @@ void HandGapNote(int side, float gapM, int why)
 
 }  // namespace
 
-namespace playertail::itemrel { bool IsCurrentSingleWeapon(bool left); }
+namespace playertail {
+namespace itemrel { bool IsCurrentSingleWeapon(bool left); }
+bool FreeForReach(bool left, bool nativeLedge);
+bool NativeLedgeReach(void* ent);
+unsigned freeReachCount = 0, climbReachCount = 0; // game thread only
+}
 
-bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
+bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original, bool nativeLedge)
 {
     // [PLAYERLIVE] (rig_player_live_guard): BEFORE anything reads the model. The solve calls the engine's accessors
     // on the captured model; on a destroyed one those calls mostly still "succeed" (INV-365: 24 s of solves on a dead
@@ -12015,6 +12021,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
             for (int k = 0; k < 3; ++k) { T[k] = climbPin[k] - wristBack[k]; }
         }
     }
+    bool reachPinBlend = false;
     // trace 20261128_1430 B4 (Jay: "Yes, build all three"): at a CHANGE of the climb pin (a grab: controller -> edge, a release: edge ->
     // controller) the drawn target keeps its offset to where it last was and sheds it over 120 ms (smoothstep), so the hand slides
     // instead of jumping (RUN CL23: 24 of 45 CLIMBARM flips, 45-104 deg in one solve). Only on climb-pin changes; the climbing
@@ -12042,6 +12049,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
                 for (int k = 0; k < 3; ++k) { T[k] += s_cpOff[aidx][k] * keep; }
             }
         }
+        reachPinBlend = s_cpBlend[aidx];
         s_cpWas[aidx] = pinNow;
         if (Finite3(T)) { for (int k = 0; k < 3; ++k) { s_cpLastT[aidx][k] = T[k]; } s_cpHaveT[aidx] = true; }
     }
@@ -12093,6 +12101,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
         }
         bool useOk = true;
         for (int k = 0; k < 9 && useOk; ++k) { useOk = std::isfinite(use[k]); }
+        reachPinBlend |= s_lhBlend[aidx];
         if ((want || s_lhBlend[aidx]) && useOk && RigWrist && *haveGrip) {
             for (int k = 0; k < 9; ++k) { cWorld[k] = use[k]; }
             // the rebuild - the solve's own lines (:11407-11455), unchanged
@@ -13612,6 +13621,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
     // ORDER (review F4, docs/REVIEW-HANDCOLL-2026-10-30.md): the rig_arm_fit_follow_cm block above has already slid S toward the
     // UNSTOPPED T, so with the follow on, a hand stopped on a body could still pull the drawn shoulder forward by up to the cap. Not
     // acting while the follow is 0 (compiled 0, Jay's disk 0; ruled out by eye, D-214) - revisit if the follow ever returns.
+    bool reachContact = false;
     if (HandCollision) {
         const uintptr_t hcEnt = BoneProbeCapturedEntity();
         bool hcEmpty = false;
@@ -13623,7 +13633,7 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
         }
         const float hcTip[3] = { wristBack[0] + handAxis[0] * 0.06f, wristBack[1] + handAxis[1] * 0.06f,
                                  wristBack[2] + handAxis[2] * 0.06f };
-        HandCollisionStop(aidx, hcEmpty, S, hcTip, T);
+        reachContact = HandCollisionStop(aidx, hcEmpty, S, hcTip, T);
         // [LOADBEARING: hand_collision] SOLID GUNS (gunshape.cpp, spec 2026-11-02-solid-guns-reload-sound-haptics G1): the LEFT
         // fingertip stops on the held firearm's hull and its seated mag, all the time - except while the left hand is in a grip on the
         // gun (the two-hand grip, or a live manual-reload step: ReloadWithholdsR2 = every step but Idle). After the enemy stop, before
@@ -13635,29 +13645,44 @@ bool SolveArmIk(const ArmSide& side, const TrackingAnchor* original)
         // Crossbow plan Task 5 (carry ruling T2 M-4): the crossbow's bolt in the fist / on the groove is exempt too (ReloadXbowHandFree;
         // one bool test + one volatile load) - its shape row has the rack knob inside the hull at rest.
         const bool gsGrip = aidx == 1 && (TwoHandGripping() || ReloadLockOn() || ReloadXbowHandFree());
-        GunShapeStop(aidx, gsGrip, S, hcTip, haveHandAxis ? handBasisW : nullptr, T);
+        reachContact |= GunShapeStop(aidx, gsGrip, S, hcTip, haveHandAxis ? handBasisW : nullptr, T);
         // [LOADBEARING: hand_collision] SOLID MAG (gunshape.cpp GunShapeMagStop, spec G2): a mag held in the LEFT hand by a reload step
         // is posed at this solve's target (handBasisW, T + wristBack = the handholder - reload.cpp's H convention) and stopped by the
         // gun; T moves with it. Needs the hand basis (haveHandAxis). COST: one bool test without a mag in the hand.
         if (aidx == 1 && haveHandAxis) {
             const float gsHolder[3] = { T[0] + wristBack[0], T[1] + wristBack[1], T[2] + wristBack[2] };
-            GunShapeMagStop(aidx, handBasisW, gsHolder, T);
+            reachContact |= GunShapeMagStop(aidx, handBasisW, gsHolder, T);
         }
     }
 
-    // Leave contacts, held objects and all pin blends in control of their targets.
-    // Only the free weapon arm can extend the manual allowance, after collisions.
+    // Only local tail solves can extend manual follow. A native ledge
+    // owns the torso and never receives a synthetic tracking anchor.
+    const auto& reachCfg = physical::tuning;
+    const float freeGain = armFrame ? original->freeTorso : 0.f;
+    const bool wantWeapon = freeGain > 0.f && (reachCfg.reachAssistCm > 0 || reachCfg.elbowStability);
+    const bool wantReach = nativeLedge ? reachCfg.climbReachCm > 0 : freeGain > 0.f && reachCfg.freeReachCm > 0;
     const int grabSide = side.isLeft ? 0 : 1;
-    const bool weaponFit = armFrame && original->freeTorso > 0.f && armFit && haveRealHand &&
-        (physical::tuning.reachAssistCm > 0 || physical::tuning.elbowStability) &&
-        !pinned && !caPin && !handPin && !bgPinned && bowPinT == 0.f && rlPinT == 0.f &&
-        T[0] == hgT0[0] && T[1] == hgT0[1] && T[2] == hgT0[2] &&
+    const bool canFollow = (wantWeapon || wantReach) && armFit && haveRealHand &&
+        reach20::Unconstrained(T,hgT0,pinned || caPin || handPin || bgPinned,
+                               bowPinT != 0.f || rlPinT != 0.f) &&
         !TwoHandGripping() && !ScLeftIsBow() && !ReloadLockOn() && !ReloadWithholdsR2() &&
-        !BodyGrabHandActive(grabSide) && !PushGrabHandActive(grabSide) && !ArmFitWanted() &&
-        playertail::itemrel::IsCurrentSingleWeapon(side.isLeft);
-    const float armGain = weaponFit ? original->freeTorso : 0.f;
-    const float totalCap = arm17::FollowCap(manualCap, physical::tuning.reachAssistCm, armGain);
-    if (totalCap > manualCap && RigRestoreUpperDir) { slideShoulder(totalCap - shoulderFollow); }
+        !BodyGrabHandActive(grabSide) && !PushGrabHandActive(grabSide) && !ArmFitWanted();
+    const bool weaponFit = canFollow && wantWeapon && playertail::itemrel::IsCurrentSingleWeapon(side.isLeft);
+    const float armGain = weaponFit ? freeGain : 0.f;
+    float totalCap = arm17::FollowCap(manualCap, reachCfg.reachAssistCm, armGain);
+    if (canFollow && wantReach && !weaponFit && !reachPinBlend && !reachContact && restoreOn && RigRestoreUpperDir &&
+        side.mapSeq == g_emSeq && ElemMapIsFor(model) && !LidHandCarrying(aidx) &&
+        playertail::FreeForReach(side.isLeft,nativeLedge)) {
+        totalCap = reach20::FollowCap(manualCap,reachCfg.freeReachCm,reachCfg.climbReachCm,freeGain,nativeLedge);
+    }
+    if (totalCap > manualCap && RigRestoreUpperDir) {
+        const float before = shoulderFollow;
+        slideShoulder(totalCap - shoulderFollow);
+        if (!weaponFit && shoulderFollow > before && reachCfg.correctionLog) {
+            if (nativeLedge) { ++playertail::climbReachCount; }
+            else { ++playertail::freeReachCount; }
+        }
+    }
     ArmFitShoulderPublish(aidx, shoulderLocal, shoulderFollow, totalCap);
 
     float v[3] = { T[0]-S[0], T[1]-S[1], T[2]-S[2] };
@@ -21129,6 +21154,33 @@ void Tick(void* entV)
 
 }  // namespace itemhide
 
+// Slot zero follows the wield hand. Never infer an empty hand from a
+// failed read or an unreclassified inventory swap. Bows use both hands.
+bool FreeForReach(bool left, bool nativeLedge)
+{
+    const auto entity = BoneProbeCapturedEntity();
+    if (!entity) { return false; }
+    const bool flipped = WeaponHandLeft();
+    const int slot = left == flipped ? 0 : 1;
+    uintptr_t item[2]{};
+    for (int i=0; i<2; ++i) {
+        if (!animlod::ReadPtrSeh(entity + itemhide::kItemSlotOff + 8*i,&item[i])) { return false; }
+        if (!item[i]) { continue; }
+        const auto inv = HeldItemInventoryItem(item[i]);
+        if (!inv || item[i] != g_lastItem[i] || static_cast<LONG64>(inv) != g_lastInv[i] ||
+            !g_lastItemClass[i][0] || !std::strcmp(g_lastItemClass[i],"(no RTTI)") ||
+            !std::strcmp(g_lastItemClass[i],"BowVis") || !std::strcmp(g_lastItemClass[i],"CrossbowVis")) {
+            return false;
+        }
+    }
+    if (flipped && item[1]) { return false; }
+    if (!item[slot] || g_heldFists[slot]) { return true; }
+    // Native ledges can keep the equipped item in its slot while hiding
+    // it. Confirm it is actually hidden before treating this hand as free.
+    return nativeLedge && ItemHideByState && itemhide::g_installed == 1 && itemrel::g_climbOn &&
+           itemhide::g_isRend && itemhide::SafeIsRend(item[slot]) == 0;
+}
+
 // ===== WALK ROOT + SPINE-TOP YAW HOLD (trace docs/traces/20261117_1730_root_yaw_hold.md; spec
 // docs/superpowers/specs/2026-11-17-walk-root-yaw-hold-design.md; Jay 2026-11-17: "No swing, it just walks straight, like real life"
 // -> "A" (the standing yaw) -> hold the spine top too). OUR walk / run clips (m_fpp_unarmed.scr:59-102) turn bip01 4.5-19 deg side to
@@ -21538,9 +21590,11 @@ void __fastcall HookTail(void* ent)
         const bool leftFirst = !frozen && RigLeftArm && TwoHandSupportRight();
         TrackingAnchor original{};
         const auto* tracking = !frozen && visiblebody::Align(ent, original) ? &original : nullptr;
-        if (leftFirst) { SolveArmIk(ArmL(), tracking); }
-        const bool okR = frozen ? true : SolveArmIk(ArmR(), tracking);
-        if (!frozen && RigLeftArm && !leftFirst) { SolveArmIk(ArmL(), tracking); }
+        const bool ledge = !frozen && !tracking && RigArmFit && physical::tuning.climbReachCm > 0 &&
+                           NativeLedgeReach(ent);
+        if (leftFirst) { SolveArmIk(ArmL(), tracking, ledge); }
+        const bool okR = frozen ? true : SolveArmIk(ArmR(), tracking, ledge);
+        if (!frozen && RigLeftArm && !leftFirst) { SolveArmIk(ArmL(), tracking, ledge); }
         if (!sceneDown) { CoopPoseCaptureLocal(); }   // coop_pose sender (trace 20261113_1850) - OFF = one bool test
         if (sceneDown) {
             g_exitSolveMs = GetTickCount64();
@@ -34749,6 +34803,23 @@ static GroundTrace g_groundTrace;
 namespace playertail {
 #include "visible_body.inl"
 
+// Read the existing facing lock without changing it. The live edge
+// controller must still own this player after the engine's update.
+bool NativeLedgeReach(void* ent)
+{
+    const auto& grip = camyaw::follow::g_cf;
+    if (!grip.holding || !ent || reinterpret_cast<uintptr_t>(ent) != BoneProbeCapturedEntity() ||
+        ClimbOwnsArms() || ClimbActive() || ClimbInputOwnedMask() || LidHandFixedGrip() ||
+        itemrel::RhDefOn() || itemrel::g_rhReaction >= 0 || itemrel::g_repairOn ||
+        BreakoutPlayerGrabbed() || CamHookLocalInVehicle() || uipin::GameMenuOpen() ||
+        CalibScreenActive() || OverlayVisible() || !HeadPoseValidNow()) { return false; }
+    uintptr_t owner = 0;
+    if (rootyawhold::VisModel(ent) != BoneProbeCapturedModel() ||
+        !HtvOwner(reinterpret_cast<__int64>(ent),owner) || owner != grip.obj ||
+        !camyaw::poleview::NativeEdgeHold(owner)) { return false; }
+    return RigNativeHangStateAllowed(owner,SafeReadPtr(owner + itemhide::kEdgeGrabSlot));
+}
+
 // Log changes after the final eye and body writes. A proposed pose that
 // failed verification or rolled back never counts as an active correction.
 static void CorrectionLogTick()
@@ -34766,7 +34837,7 @@ static void CorrectionLogTick()
         ULONGLONG settled = 0;
     };
     static Window w;
-    if (!physical::tuning.correctionLog) { w = {}; return; }
+    if (!physical::tuning.correctionLog) { w = {}; freeReachCount = climbReachCount = 0; return; }
     const auto& tr = g_groundTrace;
     const auto& body = visiblebody::trace;
     const bool hip = body.centerX != 0 || body.centerZ != 0;
@@ -34777,8 +34848,9 @@ static void CorrectionLogTick()
     const auto now = GetTickCount64();
     if (!w.next) { w.next = now + 5000; }
     if (now >= w.next) {
-        LOG("[CORRECTION19_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u",
-            w.ticks,w.reused,w.early,w.hips,w.chest,w.direct,w.events);
+        LOG("[CORRECTION20_SUM] ticks=%u reused=%u early=%u hips=%u chest=%u direct=%u changes=%u freeReach=%u climbReach=%u",
+            w.ticks,w.reused,w.early,w.hips,w.chest,w.direct,w.events,freeReachCount,climbReachCount);
+        freeReachCount = climbReachCount = 0;
         w.ticks = w.reused = w.early = w.hips = w.chest = w.direct = w.events = 0;
         w.next = now + 5000;
     }
@@ -34804,7 +34876,7 @@ static void CorrectionLogTick()
         w.body == body.reason && w.guard == body.guard && w.flags == flags && !transition && !settled) { return; }
     w.mode = tr.mode; w.source = tr.source; w.phase = tr.phase; w.body = body.reason; w.guard = body.guard; w.flags = flags;
     ++w.events;
-    LOG("[CORRECTION19] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
+    LOG("[CORRECTION20] tick=%u mode=%s source=%s phase=%s weight=%.3f currentHead=%d fit=%d "
         "body=%s yaw=%d direct=%d hips=%d chest=%d clearanceMm=%.2f jump=%d gain=%.3f sharedDeg=%.2f dampMm=%.2f "
         "travel=%d settled=%d posGain=%.3f posLimited=%d measured=%d chestLeftMm=%.2f chestBackMm=%.2f eyeLeftMm=%.2f eyeForwardMm=%.2f "
         "duck=%.3f guard=%s tiltLimit=%.3f fitLimit=%.3f",
@@ -34830,9 +34902,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION19] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+        LOG("[MOTION20] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
             "item slots, pelvis and feet relative to skeleton root | local animation correction, stride world XZ | "
-            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME19 in ms");
+            "viewYaw, steerYaw and body are XR degrees at turn update | render is latest sample | clock matches FRAME20 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34885,7 +34957,7 @@ void MotionTraceTick()
     float finalHeading = 0;
     const int col = alignTrace.column;
     if (col >= 0 && col < 3) { finalHeading = atan2f(chest[col],chest[8+col]) / alignment::rad; }
-    LOG("[MOTION19] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION20] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "

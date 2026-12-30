@@ -76,7 +76,7 @@ motion = [
     ('comfort_torso_grab_lock', 'bool', 1, 0, 1, 'Lock torso during fixed grabs',
      "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
     ('comfort_body_position_lock', 'bool', 1, 0, 1, 'Body Position Lock',
-     "Center your body under your headset as you move and stop. Requires Independent VR torso, Grounded camera and Body Alignment Strength above 0%. Try Body Lock with 0 cm lean for the steadiest fit."),
+     "Center your torso under the headset. Turn on Independent VR torso, Grounded camera and Camera animation lock. Turn off Independent eye position. Use Body Lock or disable Roomscale. Set Body Alignment Strength, Camera stabilization and at least one centering axis above zero."),
     ('comfort_body_side_pct', 'int', 100, 0, 100, 'Side-to-side centering (%)',
      "With Body Position Lock on, 100% keeps your torso centered when strafing. Zero keeps the animation's sideways movement."),
     ('comfort_body_depth_pct', 'int', 100, 0, 100, 'Forward/back centering (%)',
@@ -93,6 +93,14 @@ motion = [
      "Ease the visible torso out on ordinary jumps. Body alignment recovery controls landing. Zero hands off immediately. Vaults, kicks and grabs keep their own animations."),
     ('comfort_reach_assist_cm', 'int', 4, 0, 10, 'Weapon shoulder reach (cm)',
      "Let the shoulder follow a one-handed weapon at full reach with calibrated arm fit and Independent VR torso. The larger of this and Rigging shoulder follow applies. Zero keeps only your Rigging setting."),
+    ('comfort_free_reach_cm', 'int', 2, 0, 6, 'Free hand reach (cm)',
+     "Allow extra shoulder travel near full extension with an empty hand. Requires calibrated arm fit and Independent VR torso. Zero restores Build 19 reach."),
+    ('comfort_climb_reach_cm', 'int', 2, 0, 6, 'Climbing reach (cm)',
+     "Allow extra shoulder travel on native ledge holds with calibrated arm fit. Excludes physical climbing grips. Zero restores Build 19 reach."),
+    ('comfort_holster_entry_pct', 'int', 50, 0, 100, 'Holster entry vibration (%)',
+     "Set the entry pulse as a percentage of Build 19 strength. Zero mutes entry. Draw and store feedback stay unchanged."),
+    ('comfort_holster_dwell_ms', 'int', 80, 0, 300, 'Holster entry delay (ms)',
+     "Keep your hand inside a holster without gripping for this long before it vibrates. Zero is immediate. Grabbing stays immediate."),
     ('comfort_elbow_stability', 'bool', 1, 0, 1, 'Steady weapon elbow',
      "Reduce large elbow turns that barely improve clearance near full extension. Requires Independent VR torso and calibrated one-handed weapon reach."),
     ('comfort_direct_pelvis', 'bool', 1, 0, 1, 'Direct pelvis follow',
@@ -151,6 +159,8 @@ motion = [
      "Off holds your view through supported traversal and impact turns. On lets the game turn the view."),
     ('comfort_stairs', 'bool', 1, 0, 1, 'Smooth stairs',
      "Ease short steps up and down during grounded walking and running. Jumps and drops keep their normal motion."),
+    ('overlay_advanced', 'bool', 0, 0, 1, 'Show advanced settings',
+     "Show more turning, body, camera and diagnostic controls. Also switches the headset menu to Advanced. Hidden settings keep their values."),
 ]
 for setting, kind, default, lo, hi, label, help_text in motion:
     assert setting.encode() in binary
@@ -160,14 +170,31 @@ for setting, kind, default, lo, hi, label, help_text in motion:
                      restart=False, locked=False, settled=False))
     if setting == 'comfort_body_lock_lean_cm':
         rows[-1]['show_if'] = {'comfort_body_lock': 1}
-removed = {'comfort_turn_mode', 'comfort_snap_angle', 'comfort_snap_repeat_ms',
+# The stock 1.2.7 launcher draws only known sections. Flatten the headset's
+# groups into comfort/main and reuse its Basic/Advanced switch via show_if.
+import re
+by_key = {r['key']: r for r in rows}
+room, = [r for r in doc['settings'] if r['key'] == 'roomscale_enable']
+room.update(show_if={'comfort_body_lock': 0},
+            help='Real steps move your character. With this off, your view eases back to center during stick movement. Body Lock also stops that pull.')
+by_key['roomscale_enable'] = room
+rows = [by_key.pop('overlay_advanced')]
+groups = Path('src/ovr2xr/comfort_groups.h').read_text(encoding='utf-8')
+for advanced, keys in re.findall(r'\{\s*"[^"]+",\s*(true|false),\s*\{([^}]+)\}', groups):
+    for key in re.findall(r'"(\w+)"', keys):
+        row = by_key.pop(key)  # reject duplicate or unknown keys
+        if advanced == 'true':
+            assert 'show_if' not in row, key
+            row['show_if'] = {'overlay_advanced': 1}
+        rows.append(row)
+if by_key:
+    raise ValueError('Missing from VR Comfort groups: ' + ', '.join(by_key))
+removed = {'overlay_advanced', 'roomscale_enable',
+           'comfort_turn_mode', 'comfort_snap_angle', 'comfort_snap_repeat_ms',
            'comfort_body_follows_head', 'vr_turn', 'vr_decouple_move', 'vr_decouple_max_deg'}
 for r in doc['settings']:
     if r['key'] in removed:
         continue
-    if r['key'] == 'roomscale_enable':
-        r['show_if'] = {'comfort_body_lock': 0}
-        r['help'] = 'Real steps move your character. With this off, your view eases back to center during stick movement. Body Lock also stops that pull.'
     if r['key'] == 'swap_sticks_buttons':
         r['help'] = 'Swap the movement stick and face buttons. Turn physically with either hand layout.'
     rows.append(r)
@@ -175,7 +202,7 @@ doc['settings'] = rows
 doc['dll_md5'] = hashlib.md5(binary).hexdigest()  # launcher file identity
 out = Path('physical-build')
 out.mkdir(exist_ok=True)
-shutil.copy2('Build19.exe', out)
+shutil.copy2('Build20.exe', out)
 launcher = out / 'Launcher'
 launcher.mkdir(exist_ok=True)
 for name in ['DyingLightVR_Launcher.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']:
@@ -187,7 +214,7 @@ if any(p.suffix.lower() in {'.ps1', '.cmd', '.bat'} for p in out.rglob('*')):
 shutil.copy2('sdk-ovr/LICENSE.txt', out / 'OCULUS_SDK_LICENSE.txt')
 (out / 'launcher_schema.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-manifest = dict(build='19', upstream=pins,
+manifest = dict(build='20', upstream=pins,
                 build01='d76a6b0131107d25b9d3811d7af6d88ac6ab4d7c5870615116077ce9f663af09',
                 original02='db059bbb27093fe9c503252a569619db12c733a727d9a8520cf65496a52cb7c1',
                 installer02='4f792f914201c24c5867153a2e02d85ec0654d62ba368d6b17a18bd45f7dc087',
@@ -208,6 +235,7 @@ manifest = dict(build='19', upstream=pins,
                 build16='7527f8eef85718d75a73d5344fe1dcc680ceab0d9bd566ebb8185822952f79ac',
                 build17='4adc4b9afc6704a93d95ae95f5fb0b4cebcdb482364719f3afa25bc67e2068e5',
                 build18='e9dd828b473346dd87ba7b66a615048457a2a4662dc3be8f8695b66d42ed7604',
+                build19='5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44',
                 stock=original, layer=hashlib.sha256(binary).hexdigest(),
                 schema=hashlib.sha256((out / 'launcher_schema.json').read_bytes()).hexdigest(),
                 source='https://github.com/ItsLoafLord/Dying-Light-VR/tree/' + revision)

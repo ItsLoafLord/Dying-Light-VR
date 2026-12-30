@@ -1705,7 +1705,7 @@ const Setting kSettings[] = {
     S_BOOL("comfort_torso_grab_lock", dlvr::physical::tuning.torsoGrabLock,
           "Lock torso during fixed grabs", "VR Comfort", "Pause torso follow during fixed grabs. Off allows visible twist on supported stationary holds. Your character stays locked and climbing keeps control."),
     S_BOOL("comfort_body_position_lock", dlvr::physical::tuning.bodyPositionLock,
-          "Body Position Lock", "VR Comfort", "Center your body under your headset as you move and stop. Requires Independent VR torso, Grounded camera and Body Alignment Strength above 0%. Try Body Lock with 0 cm lean for the steadiest fit."),
+          "Body Position Lock", "VR Comfort", "Center your torso under the headset. Turn on Independent VR torso, Grounded camera and Camera animation lock. Turn off Independent eye position. Use Body Lock or disable Roomscale. Set Body Alignment Strength, Camera stabilization and at least one centering axis above zero."),
     S_INT("comfort_body_side_pct", dlvr::physical::tuning.bodySidePct, 0, 100,
           "Side-to-side centering (%)", "VR Comfort", "With Body Position Lock on, 100% keeps your torso centered when strafing. Zero keeps the animation's sideways movement."),
     S_INT("comfort_body_depth_pct", dlvr::physical::tuning.bodyDepthPct, 0, 100,
@@ -1724,6 +1724,14 @@ const Setting kSettings[] = {
           "Weapon shoulder reach (cm)", "VR Comfort", "Let the shoulder follow a one-handed weapon at full reach with calibrated arm fit and Independent VR torso. The larger of this and Rigging shoulder follow applies. Zero keeps only your Rigging setting."),
     S_BOOL("comfort_elbow_stability", dlvr::physical::tuning.elbowStability,
           "Steady weapon elbow", "VR Comfort", "Reduce large elbow turns that barely improve clearance near full extension. Requires Independent VR torso and calibrated one-handed weapon reach."),
+    S_INT("comfort_free_reach_cm", dlvr::physical::tuning.freeReachCm, 0, 6,
+          "Free hand reach (cm)", "VR Comfort", "Allow extra shoulder travel near full extension with an empty hand. Requires calibrated arm fit and Independent VR torso. Zero restores Build 19 reach."),
+    S_INT("comfort_climb_reach_cm", dlvr::physical::tuning.climbReachCm, 0, 6,
+          "Climbing reach (cm)", "VR Comfort", "Allow extra shoulder travel on native ledge holds with calibrated arm fit. Excludes physical climbing grips. Zero restores Build 19 reach."),
+    S_INT("comfort_holster_entry_pct", dlvr::physical::tuning.holsterEntryPct, 0, 100,
+          "Holster entry vibration (%)", "VR Comfort", "Set the entry pulse as a percentage of Build 19 strength. Zero mutes entry. Draw and store feedback stay unchanged."),
+    S_INT("comfort_holster_dwell_ms", dlvr::physical::tuning.holsterDwellMs, 0, 300,
+          "Holster entry delay (ms)", "VR Comfort", "Keep your hand inside a holster without gripping for this long before it vibrates. Zero is immediate. Grabbing stays immediate."),
     S_BOOL("comfort_direct_pelvis", dlvr::physical::tuning.directPelvis,
            "Direct pelvis follow", "VR Comfort", "Skip the delayed hip step when you look down and turn your head. Fixed grabs still lock your facing. Requires Body Alignment Strength above 0%."),
     S_INT("comfort_hip_center_pct", dlvr::physical::tuning.hipCenterPct, 0, 100,
@@ -8935,7 +8943,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME19] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME20] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

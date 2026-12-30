@@ -1,0 +1,70 @@
+"""Check the actual install bundle, then exercise co-op with its compiled build ID."""
+from pathlib import Path
+import hashlib
+import json
+import struct
+import subprocess
+
+out = Path('physical-build')
+manifest = json.loads((out / 'build.json').read_text(encoding='ascii'))
+binary = (out / 'LibOVRRT64_1.dll').read_bytes()
+schema = (out / 'launcher_schema.json').read_bytes()
+doc = json.loads(schema)
+launcher = 'DyingLightVR_Launcher.exe'
+assert manifest['build'] == '20'
+assert manifest['build19'] == '5f7997efc9cd64d1539a6659e87896c8dee8e72c070cd9ba498e6ecb02efdf44'
+assert hashlib.sha256(binary).hexdigest() == manifest['layer']
+assert hashlib.sha256(schema).hexdigest() == manifest['schema']
+assert hashlib.md5(binary).hexdigest() == doc['dll_md5']
+assert hashlib.sha256((out / 'Launcher' / launcher).read_bytes()).hexdigest() == manifest['upstream'][launcher]
+assert (out / 'Build20.exe').read_bytes() == Path('Build20.exe').read_bytes()
+
+# Compare Build 19's defaults independently of the profile writer, including
+# the player's crouch and stairs settings which the writer deliberately skips.
+baseline = """
+deadzone_stand_deg=5 deadzone_walk_deg=5 deadzone_sprint_deg=5 deadzone_crouch_deg=12
+body_lock=1 body_lock_lean_cm=0 body_alignment_pct=100 body_alignment_return_ms=120
+vr_torso=1 torso_follow_pct=100 torso_deadzone_deg=0 torso_smoothing_ms=0 torso_twist_deg=35
+torso_upright=1 torso_grab_lock=1 body_position_lock=1 body_side_pct=100 body_depth_pct=100
+body_distance_cm=18 body_return_ms=120 spine_share_pct=65 chest_stability_ms=80 jump_blend_ms=120
+reach_assist_cm=4 elbow_stability=1 direct_pelvis=1 hip_center_pct=100 chest_clearance_cm=18
+early_posture=1 stand_follow_ms=30 walk_follow_ms=60 sprint_follow_ms=60 direction_deg=5
+straight_deg=15 strafe_pct=100 shared_heading=1 armed_heading=1 down_deg=65 ground_anchor=1
+reuse_neutral=1 eye_anchor=0 camera_gap_ms=80 parkour_ms=150 crouch_blend_ms=100 forward_pct=100
+correction_log=1 motion_trace=0 animation_lock=1 stabilize_pct=100 bob_pct=0 sway_pct=0
+forced_rotation=0 stairs=1
+"""
+rows = doc['settings']
+for token in baseline.split():
+    key, expected = token.split('=')
+    row, = [r for r in rows if r['key'] == 'comfort_' + key]
+    assert str(row['default']) == expected, key
+for key in ['comfort_free_reach_cm', 'comfort_climb_reach_cm',
+            'comfort_holster_entry_pct', 'comfort_holster_dwell_ms']:
+    row, = [r for r in rows if r['key'] == key]
+    assert key.encode() in binary and row['tab'] == 'comfort' and row['section'] == 'main', key
+    assert not (row['restart'] or row['locked'] or row.get('show_if')), key
+
+# Same source of identity as CoopNetBuildId in coopnet.cpp.
+pe, = struct.unpack_from('<I', binary, 0x3C)
+signature, machine, _, build_id = struct.unpack_from('<4sHHI', binary, pe)
+assert signature == b'PE\0\0' and machine == 0x8664 and build_id
+stamp = f'{build_id:08X}'
+subprocess.run([str(Path('coopnet_logic.exe').resolve()), stamp], check=True)
+(out / 'Co-op.txt').write_text(f"""Dying Light VR 1.2.7 / Build 20
+
+Both players need the 1.2.7 mod data. Start a private online session.
+For a monitor player, use the included 1.2.7 launcher and Launch Flat.
+For two VR players, install the same ZIP on both PCs and use Launch in VR.
+Enable Show my arms to co-op players to share tracked poses.
+
+VR pose build ID  {stamp}
+VR layer SHA-256  {manifest['layer']}
+
+On each VR PC, find [COOPNET] INSTALLED in the current dlvr_ovr2xr.log.
+Look for build {stamp} on both PCs. The launcher displays 1.2.7 even if
+the custom VR builds differ. Reapply this ZIP after a stock 1.2.7 Repair.
+Matching IDs check the VR layer. Test joining, hand motion and reconnecting
+in game to verify the session. Flat players do not need a VR pose ID.
+""", encoding='ascii')
+print(f"Build 20 verified, {len(baseline.split())} existing defaults, pose ID {stamp}")

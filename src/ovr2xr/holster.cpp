@@ -10,6 +10,8 @@
 #include "headpose.h"
 #include "boneblend.h"   // HeldItemNow, either weapon slot
 #include "holster_logic.h"
+#include "holster20.h"
+#include "comfort_motion.h"
 #include "holster_flip.h"      // the sides swapped while a gun is wielded LEFT (F5b stage 3, trace 20261212_1240)
 #include "pivotfit_logic.h"   // the learned pivot (plan 2026-11-20-holster-pivot-posture-rings Task 4)
 #include "ring_logic.h"       // the visible rings (Task 5)
@@ -112,6 +114,12 @@ bool ScLeftIsBow();   // boneblend.cpp: the LEFT hand's item is a BowVis (the ar
 namespace {
 
 holster::Machine g_machine;
+holster::EntryPulse g_shoulderEntry, g_rhipEntry;
+static void CancelGunEntries()
+{
+    g_shoulderEntry.Cancel();
+    g_rhipEntry.Cancel();
+}
 
 // Right hip: its own Machine on the same right grip as the shoulder. 0x80 = D-pad left, MEASURED (INV-311).
 constexpr unsigned kDpadLeftBit = 0x80u;
@@ -324,6 +332,16 @@ volatile LONG g_bfResetAsked = 0;
 // 1 while a holster is being placed by hand (HolsterPlaceBegin .. the end of HolsterPlaceTick, render thread). Read by
 // BodyFrameUpdate (scePad filter thread) to hold the facing, and by HolsterPlacing() from either thread.
 volatile LONG g_placing = 0;
+
+static float EntryAmplitude(holster::EntryPulse& cue, ULONGLONG now, bool arm,
+                            bool inside, const holster::Input& hand, bool idle)
+{
+    if (!arm && !cue.Pending()) { return 0.f; }
+    const auto& cfg = physical::tuning;
+    const bool allowed = idle && g_placing == 0 && HolsterHaptic > 0.f &&
+                         !uipin::GameMenuOpen() && !uipin::GamePausedForMenu() && !CalibScreenActive();
+    return HolsterHaptic * cue.Update(now, arm, inside, hand, allowed, cfg.holsterEntryPct, cfg.holsterDwellMs);
+}
 
 // What HolsterZoneLocal reads (other threads): written once per BodyFrameUpdate under the exclusive lock.
 struct BodySnap {
@@ -1332,6 +1350,7 @@ static void CancelGunHandPoll()
     // previously queued TapPulse survives gameMenu=true. Withdraw these producers before masking.
     const bool rightSteered = g_wWeapons.m.Open() || g_wWeapons.confirming ||
         g_wThrow.m.Open() || g_wThrow.confirming;
+    CancelGunEntries();
     g_machine = holster::Machine{};
     g_rhipMachine = holster::Machine{};
     g_tap = holster::TapPulse{};
@@ -1704,6 +1723,7 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
     const bool shoulderOn = HolsterEnable;
     const bool rhipOn = HolsterRHipEnable;
     if (!shoulderOn && !rhipOn) {
+        CancelGunEntries();
         return false;
     }
     if (!vrGripOn) {
@@ -1714,6 +1734,7 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
             LOG("holster: [HOLSTER] REFUSED - vr_grip=0. The right-hand holsters live inside the grip -> R1 block, "
                 "so they do nothing. Set vr_grip=1 to use them.");
         }
+        CancelGunEntries();
         return false;
     }
     // F5b stage 3 (trace 20261212_1240): the gun hand's two jobs. Not swapped: the RIGHT hand at the shoulder and the right hip, as
@@ -1748,6 +1769,7 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
                 "press could fire both. Neither zone is active; R1 is unchanged. Move holster_center_* / "
                 "holster_rhip_center_* apart or shrink the radii.%s", flipped ? " | sides swapped: the mirrored shoulder and the LEFT hip" : "");
         }
+        CancelGunEntries();
         return false;
     }
 
@@ -1789,6 +1811,7 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
     if (rhipOn) { HipYieldLog(g_rhipYield, useI.hand ? "L" : "R", sr); }
     const bool rhipPending = rhipOn && g_rhipMachine.state() == holster::Press::Pending;
 
+    bool shoulderEntry = false;
     if (st.entered) {
         g_windowHadEvent = true;
         if (g_enterGate.Allow(now, kEdgeGapMs)) {
@@ -1797,13 +1820,13 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
             LOG("holster: [HOLSTER] ENTER local (%.3f, %.3f, %.3f) dist %.3f r %.3f | grip %s -> %s | %ld more "
                 "ENTER(s) inside the 500 ms gate since the last line (no pulse, no line)",
                 in.local.x, in.local.y, in.local.z, st.dist, HolsterRadius, gripUp ? "up" : "HELD",
-                gripUp ? "pulse" : "no pulse (a held grip entering stays a normal press)", g_enterGate.TakeSkipped());
-            // Place-by-hand (spec 2.6): no poll pulse while a placement runs. COST: one volatile read.
-            if (gripUp && g_placing == 0) {
-                Pulse(HolsterHaptic * 0.5f, 20);
-            }
+                gripUp ? "entry requested" : "no pulse (a held grip entering stays a normal press)", g_enterGate.TakeSkipped());
+            shoulderEntry = gripUp;
         }
     }
+    const float shoulderCue = EntryAmplitude(g_shoulderEntry, now, shoulderEntry, st.inZone, in,
+                                              !gameMenu && g_machine.state() == holster::Press::Idle);
+    if (shoulderCue > 0.f) { Pulse(shoulderCue, 20); }
     if (st.exited) {
         g_windowHadEvent = true;
         if (g_exitGate.Allow(now, kEdgeGapMs)) {
@@ -1867,16 +1890,11 @@ bool HolsterPoll(bool vrGripOn, bool& outDpadRight, bool& outDpadLeft, bool& out
 
     // RIGHT HIP (Jay 2026-10-04): zone edges (log + light pulse) and, on a press IN the zone, the D-pad left
     // tap + firm pulse. Same shape as the left zones' PollZone, on the right hand.
-    if (sr.entered) {
-        g_windowHadEvent = true;
-        if (g_rhipEnterGate.Allow(now, kEdgeGapMs)) {
-            const bool gripUp = g_rhipMachine.state() == holster::Press::Idle;
-            // (its ENTER right hip line cut for 1.2, trace 20261213_2130; the gate still paces the pulse)
-            if (gripUp && g_placing == 0) {   // spec 2.6, as above. COST: one volatile read.
-                Pulse(HolsterHaptic * 0.5f, 20);
-            }
-        }
-    }
+    if (sr.entered) { g_windowHadEvent = true; }
+    const bool hipEntry = sr.entered && g_rhipEnterGate.Allow(now, kEdgeGapMs);
+    const float hipCue = EntryAmplitude(g_rhipEntry, now, hipEntry, sr.inZone, inH,
+                                         !gameMenu && g_rhipMachine.state() == holster::Press::Idle);
+    if (hipCue > 0.f) { Pulse(hipCue, 20); }
     if (sr.exited) {
         g_windowHadEvent = true;   // (its EXIT right hip line and that line's gate cut for 1.2, trace 20261213_2130)
     }
@@ -2125,6 +2143,7 @@ struct LeftZone {
     unsigned bit;
     holster::Machine machine;
     holster::TapPulse tap;
+    holster::EntryPulse entry;
     holster::RateGate enterGate;
     holster::RateGate exitGate;
     long taps = 0;
@@ -2139,6 +2158,14 @@ volatile LONG g_pouchHeld = 0;   // HolsterLeftPouchHeld(): the left grip held i
 // poll thread's own.
 volatile LONG g_xbowTakeLive = 0;
 volatile LONG g_leftShoulderIn = 0;
+holster::EntryPulse g_takeEntry;
+static void CancelFreeEntries()
+{
+    g_hip.entry.Cancel();
+    g_chest.entry.Cancel();
+    g_head.entry.Cancel();
+    g_takeEntry.Cancel();
+}
 bool g_takeZoneWas = false;    // the take zone's hysteresis state
 bool g_takePrevDown = false;   // the left grip's press edge, for the take line (independent of which Machines are enabled)
 // Jay after RUN XB1 (2026-11-03: "Why did the quiver not have a pulse to begin with, it's needed" -> "Add all 3 fixes"): the quiver
@@ -2182,9 +2209,11 @@ holster::Step PollZone(LeftZone& z, bool enabled, const holster::Input& in, cons
                        ULONGLONG now, bool headOk, bool gripOk)
 {
     if (!enabled) {
+        z.entry.Cancel();
         return holster::Step{};
     }
     const holster::Step st = z.machine.Update(in, p);
+    bool entry = false;
     if (st.entered) {
         g_lWindowHadEvent = true;
         if (z.enterGate.Allow(now, kEdgeGapMs)) {
@@ -2193,12 +2222,12 @@ holster::Step PollZone(LeftZone& z, bool enabled, const holster::Input& in, cons
             LOG("holster: [HOLSTER-L] ENTER %s | local (%.3f, %.3f, %.3f) dist %.3f r %.3f | grip %s -> %s | %ld "
                 "more ENTER(s) inside the 500 ms gate since the last line",
                 z.name, in.local.x, in.local.y, in.local.z, st.dist, p.radius, gripUp ? "up" : "HELD",
-                gripUp ? "pulse" : "no pulse (a held grip entering stays L1)", z.enterGate.TakeSkipped());
-            if (gripUp && g_placing == 0) {   // spec 2.6: no poll pulse while a placement runs. COST: one volatile read.
-                PulseLeft(HolsterHaptic * 0.5f, 20);
-            }
+                gripUp ? "entry requested" : "no pulse (a held grip entering stays L1)", z.enterGate.TakeSkipped());
+            entry = gripUp;
         }
     }
+    const float cue = EntryAmplitude(z.entry, now, entry, st.inZone, in, z.machine.state() == holster::Press::Idle);
+    if (cue > 0.f) { PulseLeft(cue, 20); }
     if (st.exited) {
         g_lWindowHadEvent = true;
         if (z.exitGate.Allow(now, kEdgeGapMs)) {
@@ -2253,6 +2282,7 @@ bool TapTick(LeftZone& z, ULONGLONG now)
 // What HolsterLeftPoll holds (the left hand's presses; the RIGHT hand's while the sides are swapped).
 static void CancelFreeHandPoll()
 {
+    CancelFreeEntries();
     auto clearZone = [](LeftZone& z) {
         z.machine = holster::Machine{};
         z.tap = holster::TapPulse{};
@@ -2313,6 +2343,7 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
         InterlockedExchange(&g_leftShoulderIn, 0);
         g_takePrevDown = true;   // review M3: a grip already held when the take turns live is not a press edge (no stale take line)
         BoltHoldOff(takeLive);
+        CancelFreeEntries();
         return false;
     }
     if (!vrGripOn) {
@@ -2327,6 +2358,7 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
             LOG("holster: [HOLSTER-L] REFUSED - vr_grip=0. The left holsters live inside the grip -> L1 block, so "
                 "they do nothing. Set vr_grip=1 to use them.");
         }
+        CancelFreeEntries();
         return false;
     }
     float lc[3];
@@ -2369,6 +2401,7 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
         InterlockedExchange(&g_leftShoulderIn, 0);
         BoltHoldOff(takeLive);
         g_leftRefusal = overlap;   // a string literal above
+        CancelFreeEntries();
         return false;
     }
     g_leftRefusal = nullptr;
@@ -2428,7 +2461,9 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
         const bool takeWasIn = g_takeZoneWas;
         g_takeZoneWas = holster::TakeZoneStep(true, g_takeZoneWas, in.poseOk, takeLocal, takeZone);
         InterlockedExchange(&g_leftShoulderIn, g_takeZoneWas ? 1 : 0);
-        // The quiver's ENTER pulse + edge lines (Jay after RUN XB1). COST: two bool compares per poll; a pulse / line per edge only.
+        // The quiver's 500 ms gate applies only to its log, as before.
+        const float takeCue = EntryAmplitude(g_takeEntry, now, !takeWasIn && g_takeZoneWas, g_takeZoneWas, in, true);
+        if (takeCue > 0.f) { PulseLeft(takeCue, 20); }
         if (!takeWasIn && g_takeZoneWas) {
             g_lWindowHadEvent = true;
             const bool gripUp = !(in.squeezeActive && in.squeeze >= holster::kGripThreshold);
@@ -2437,9 +2472,8 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
                 LOG("holster: [HOLSTER-L] ENTER quiver (crossbow take) | local (%.3f, %.3f, %.3f) dist %.3f r %.3f | grip %s -> %s | %ld "
                     "more ENTER(s) inside the 500 ms gate since the last line",
                     takeLocal.x, takeLocal.y, takeLocal.z, takeDist, takeZone.radius, gripUp ? "up" : "HELD",
-                    gripUp ? "pulse" : "no pulse (the grip is already held)", g_takeEnterGate.TakeSkipped());
+                    gripUp ? "entry requested" : "no pulse (the grip is already held)", g_takeEnterGate.TakeSkipped());
             }
-            if (gripUp && g_placing == 0) { PulseLeft(HolsterHaptic * 0.5f, 20); }   // as the other left zones' enter pulse
         } else if (takeWasIn && !g_takeZoneWas) {
             g_lWindowHadEvent = true;
             if (g_takeExitGate.Allow(now, kEdgeGapMs)) {
@@ -2464,6 +2498,7 @@ bool HolsterLeftPoll(bool vrGripOn, bool& outDpadDown, bool& outDpadUp, bool& ou
         g_takeZoneWas = false;
         InterlockedExchange(&g_leftShoulderIn, 0);
     }
+    if (!takeLive) { g_takeEntry.Cancel(); }
     inHip.takeLive = takeLive;
     inHip.takeZoneIn = g_takeZoneWas;
     inChest.takeLive = takeLive;
@@ -2595,8 +2630,10 @@ void HolsterFlipPoll()
         return;
     }
     s_waitSaid = false;
+    CancelGunEntries();
     g_machine = holster::Machine{};
     g_rhipMachine = holster::Machine{};
+    CancelFreeEntries();
     g_hip.machine = holster::Machine{};
     g_head.machine = holster::Machine{};
     g_chest.machine = holster::Machine{};

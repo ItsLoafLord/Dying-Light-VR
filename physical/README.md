@@ -1,16 +1,23 @@
-# Dying Light VR 1.2.7 · Build 19
+# Dying Light VR 1.2.7 · Build 20
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 19 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 20 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 19
+## New in Build 20
 
-Leave **Use Build 19 movement defaults** unchecked when upgrading from Build 18. All VR Comfort defaults are unchanged.
+Leave **Use Build 20 VR Comfort defaults** unchecked on upgrade. Your saved settings stay in place and the four new controls use the defaults below. Movement, camera and crouch recovery keep their Build 19 behavior.
 
-With **Body Position Lock** on, the visible torso eases back toward the game animation when a crouch or slide exit folds the chest sharply. If there is too little space to bend the spine, the jacket can move off center temporarily. The game keeps control of the slide itself. The headset, hand targets, turning, ordinary movement and fixed grabs keep their Build 18 behavior.
+Open **VR Comfort** and look for the reach and holster controls. These four settings are available in Basic mode. Choose **Show advanced settings** in the launcher or press **Basic +** in the headset for the full set of turning, body, camera and diagnostic controls. The two menus share this preference. If Body Position Lock has conflicting settings, the headset menu explains what to change. Hiding an option leaves its value in effect.
 
-In **VR Comfort**, **Body alignment recovery** controls how fast the torso straightens after a steep tilt. **Position lock recovery** controls how fast the chest centers again. Both start at 120 ms and run in parallel. A zero value removes that recovery delay once the pose is safe. **Crouch transition** still controls the camera.
+- **Free hand reach** lets a calibrated shoulder move up to 2 cm near full extension when the empty hand would otherwise fall short. Requires Independent VR torso.
+- **Climbing reach** allows up to 2 cm on verified native ledge holds. It leaves hand-pinned physical climbing, ladders, ropes and ziplines alone. Both reach controls work with calibrated arm fit. The larger of the applicable reach allowance and your Rigging shoulder follow setting wins. Zero restores the previous allowance.
+- **Holster entry vibration** starts at 50% of the previous light pulse. Set it to 0% to mute entry while retaining action feedback, or 100% for the previous strength. The master Holster pulse strength still applies.
+- **Holster entry delay** starts at 80 ms. Passing through a zone quickly or gripping before the timer expires cancels the light pulse. Grabbing, selecting items and confirming actions stay immediate. Set the delay to 0 ms for instant entry feedback.
 
-To compare builds, try crouching while looking down, sliding into a crouch, then standing with the stick centered. Repeat while holding a pipe. Check the jacket as you rise and whether it stays centered after a strafe in each direction.
+To compare, reach forward with an empty hand, hang from a ledge and sweep past the ammo pouch before deliberately reaching into it. Check that a quick squeeze still works. To return to Build 19 settings for these tests, use 0 cm for both reach controls, 100% vibration and 0 ms delay.
+
+## Crouching and sliding
+
+With **Body Position Lock** on, the visible torso eases back toward the game animation when a crouch or slide exit folds the chest sharply. The jacket can move off center temporarily if the spine cannot bend far enough. **Body alignment recovery** and **Position lock recovery** both start at 120 ms and run in parallel. **Crouch transition** controls the camera separately.
 
 ## Body Position Lock
 
@@ -74,21 +81,23 @@ After loading, stand still on level ground and look straight ahead with the move
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build19.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build20.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 18 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 19** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 19** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 19**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 19 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 20** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 20** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 20**. If already on 1.2.7, use Launch Flat directly. |
 
-Leave **Use Build 19 movement defaults** unchecked to keep saved values. Checking the box resets animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
+Leave **Use Build 20 VR Comfort defaults** unchecked to keep saved values. Checking the box resets reach, holster entry, animation, movement, camera and diagnostic settings while keeping your crouch angle and stair setting. Upgrades from either Build 09 release switch **Independent eye position** off once.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 19. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 20. They can replace the custom layer. The launcher may offer newer upstream releases.
 
-Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
+**After Repair** in the official 1.2.7 launcher, close the game and launcher in VR mode. Run **Apply Build 20** again. The installer verifies the restored stock layer against the original backup and the 1.2.7 release record before reapplying. It keeps a separate snapshot in the dlvr folder. If the backup is incomplete, the DLL is unknown or the official version has changed, stop and preserve that folder for recovery.
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 18 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Co-op** requires the same 1.2.7 mod data on each PC. Have the VR player host a private session and invite the friend. Use the same ZIP on both VR PCs. For tracked arms, enable **Show my arms to co-op players**. Match the build ID in **Co-op.txt** to the current `[COOPNET] INSTALLED` line in each VR player's `dlvr_ovr2xr.log`. Two copies can both show 1.2.7 in the launcher while running different VR layers. Test a wave with each hand, a ledge grab and a reconnect. A flat player can skip the VR pose check. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
+
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 19 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -169,6 +178,10 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Jump takeoff blend | 120 ms | 0–300 ms |
 | Weapon shoulder reach | 4 cm | 0–10 cm |
 | Steady weapon elbow | On | On or off |
+| Free hand reach | 2 cm | 0–6 cm |
+| Climbing reach | 2 cm | 0–6 cm |
+| Holster entry vibration | 50% | 0–100% |
+| Holster entry delay | 80 ms | 0–300 ms |
 | Direct pelvis follow | On | On or off |
 | Hip centering | 100% | 0–100% |
 | Chest clearance | 18 cm | 0–25 cm |
@@ -222,19 +235,19 @@ Stand on level ground with room to turn. Equip a pipe, release the stick, look d
 
 **Log correction changes** records the reason for a skipped pose even with detailed recording off. For example, `chest-tilt` means the chest was too tilted to level safely, `hip-angle` and `chest-angle` identify large heading differences, and `jump-air` means the ordinary jump has handed control back to the game. A `rollback` means the pose could not be applied or verified. Watch `jump`, `gain`, `sharedDeg` and `dampMm` for jump status, visual blend weight, shared turn and requested chest damping. The normal log also samples direction changes and the resting pose roughly 300 ms after returning to idle.
 
-In `[CORRECTION19]`, `duck` runs from 0 while standing to 1 at full crouch. A negative value means no crouch sample was available. During recovery, `guard` identifies the limiting check, including `chest-tilt`, `spine-rise`, `spine-length` or `eye-height`. The current pose limits are `tiltLimit` for the whole torso and `fitLimit` for positioning. A limit of zero hands that correction back to the animation. A limit of one allows the usual recovery and tracking checks to determine the strength.
+In `[CORRECTION20]`, `duck` runs from 0 while standing to 1 at full crouch. A negative value means no crouch sample was available. During recovery, `guard` identifies the limiting check, including `chest-tilt`, `spine-rise`, `spine-length` or `eye-height`. The current pose limits are `tiltLimit` for the whole torso and `fitLimit` for positioning. A limit of zero hands that correction back to the animation. A limit of one allows the usual recovery and tracking checks to determine the strength.
 
-In `[CORRECTION19]`, look for `settled=1` and `measured=1` after stopping. Compare `chestLeftMm` and `chestBackMm` across all four directions. With the default settings, a standing pose at full strength (`posGain=1`) targets 0 mm sideways and 180 mm behind the corrected eye. `posLimited=1` marks the pelvis or bend limit. `eyeLeftMm` and `eyeForwardMm` measure the corrected eye relative to the walk origin along the same horizontal axes. These values describe the verified game update. The final rendered frame can arrive later.
+In `[CORRECTION20]`, look for `settled=1` and `measured=1` after stopping. Compare `chestLeftMm` and `chestBackMm` across all four directions. With the default settings, a standing pose at full strength (`posGain=1`) targets 0 mm sideways and 180 mm behind the corrected eye. `posLimited=1` marks the pelvis or bend limit. `eyeLeftMm` and `eyeForwardMm` measure the corrected eye relative to the walk origin along the same horizontal axes. These values describe the verified game update. The final rendered frame can arrive later.
 
 For pipe swings compare the right and left `HANDGAP` summaries. Each shows how far the rendered palm was from the controller grip in millimetres. `REACH` groups samples where the virtual arm could not reach its target.
 
-Turn on **VR Comfort → Record movement diagnostics** for a short comparison. In `dlvr_ovr2xr.log`, check `[MOTION19]` for `torso=1` or `torso=0`. Compare `headTarget` (stabilized headset heading in world space) with `bodyTarget` and `alignAfter` on the same update. The fields `spineTwist`, `hipAssist`, `uprightDeg` and `armDelta` show the spine, visible pelvis, upright and arm adjustments. These angles are in degrees.
+Turn on **VR Comfort → Record movement diagnostics** for a short comparison. In `dlvr_ovr2xr.log`, check `[MOTION20]` for `torso=1` or `torso=0`. Compare `headTarget` (stabilized headset heading in world space) with `bodyTarget` and `alignAfter` on the same update. The fields `spineTwist`, `hipAssist`, `uprightDeg` and `armDelta` show the spine, visible pelvis, upright and arm adjustments. These angles are in degrees.
 
-With **Log correction changes** enabled, check `[CORRECTION19]` in `dlvr_ovr2xr.log`. The `source` field changes from `waiting` to `reused` on a compatible respawn, then to `refining` and `measured` after a steady standing sample. A first calibration goes straight from `waiting` to `measured`. The `phase` field shows when the camera is easing in or out. Check `mode` for interruptions and `body` for the result of the visual correction.
+With **Log correction changes** enabled, check `[CORRECTION20]` in `dlvr_ovr2xr.log`. The `source` field changes from `waiting` to `reused` on a compatible respawn, then to `refining` and `measured` after a steady standing sample. A first calibration goes straight from `waiting` to `measured`. The `phase` field shows when the camera is easing in or out. Check `mode` for interruptions and `body` for the result of the visual correction.
 
-A value of `fit=1` means the camera supplied a current pose. The `hips`, `chest` and `yaw` flags report applied changes after pose verification. `clearanceMm` is the additional chest clearance achieved on that update. `direct=1` means a native delay was overridden. The game can also turn directly on its own. The five-second `[CORRECTION19_SUM]` counts include updates with a reused reference and successful hip or chest changes before measurement (`early`).
+A value of `fit=1` means the camera supplied a current pose. The `hips`, `chest` and `yaw` flags report applied changes after pose verification. `clearanceMm` is the additional chest clearance achieved on that update. `direct=1` means a native delay was overridden. The game can also turn directly on its own. The five-second `[CORRECTION20_SUM]` fields `freeReach` and `climbReach` count individual arm solves that used extra shoulder travel. Check `[HANDGAP R]` and `[HANDGAP L]` for the remaining gaps. Other counts include updates with a reused reference and successful hip or chest changes before measurement (`early`).
 
-For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION19]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
+For body turns, `[BODYALIGN]` counts corrections, skips and rollbacks every five seconds. With diagnostics on, `[MOTION20]` shows the reason in `align`. On corrected frames, compare `alignTarget`, `alignBefore`, `alignApplied` and `alignAfter` in degrees. A fixed grip or its release can pause correction.
 
 Check `pelvisCalls`, `pelvisAllowed` and `pelvisDirect` during a standing turn looking down. These count the native checks, requests to delay a turn and requests overridden in the local update. When `pelvisYawValid` is 1, compare `pelvisYaw` with `chestYaw` to see whether the hips turned with the upper body. The feet can still step independently. `centerX` and `centerZ` give the visual hip offset in world metres. `bend` measures the spine adjustment in degrees.
 
@@ -242,7 +255,7 @@ Compare `viewYaw`, `steerYaw` and `body` to separate headset direction, look-dow
 
 Standing still briefly and then jumping makes it easier to match video to the log. Include a straight run, an uneven surface and a stop. Turn recording off after the test and collect the launcher logs before opening the game again.
 
-While enabled, `[MOTION19]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME19]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
+While enabled, `[MOTION20]` in dlvr_ovr2xr.log records the walk position, tracked movement, body heading, chest orientation, game camera, corrected eye position and latest rendered camera sample. `[FRAME20]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
 
 The Windows build opens the installer window and exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
 
