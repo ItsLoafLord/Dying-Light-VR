@@ -53,7 +53,7 @@ def profile():
     assert '_ACTION_USE - -' in read(binds) and read(binds).count('ROTATE') == 2
     assert all('_ACTION_ROTATE_' + x + ' - -' in read(binds) for x in ('LEFT', 'RIGHT'))
     settings = json.loads(read(schema))['settings']
-    assert meta['build'] == '10'
+    assert meta['build'] == '11'
     recommended = {
         'comfort_shared_heading': '1',
         'comfort_armed_heading': '1',
@@ -61,6 +61,7 @@ def profile():
         'comfort_eye_anchor': '0',
         'comfort_ground_anchor': '1',
         'comfort_camera_gap_ms': '80',
+        'comfort_crouch_blend_ms': '100',
         'comfort_forward_pct': '100',
         'comfort_motion_trace': '0',
         'comfort_animation_lock': '1', 'comfort_stabilize_pct': '100', 'comfort_bob_pct': '0', 'comfort_sway_pct': '0',
@@ -75,6 +76,9 @@ def profile():
         row, = [r for r in settings if r['key'] == key]
         assert row['default'] == value and row['tab'] == 'comfort'
         assert not row['restart'] and not row['locked']
+    blend, = [r for r in settings if r['key'] == 'comfort_crouch_blend_ms']
+    assert (blend['type'], blend['lo'], blend['hi'], blend['items']) == ('int', 0, 250, [])
+    assert blend['label'] == 'Crouch transition (ms)' and 'show_if' not in blend
     direction, = [r for r in settings if r['key'] == 'comfort_direction_deg']
     assert (direction['type'], direction['lo'], direction['hi'], direction['items']) == ('int', 0, 30, [])
     assert direction['label'] == 'Movement direction deadzone (degrees)' and 'show_if' not in direction
@@ -110,7 +114,7 @@ def profile():
     assert digest(next(config.glob('PhysicalTurning-01-*/LibOVRRT64_1.dll'))) == meta['build01']
     assert digest(dll) == meta['layer']
     # Recognize every previous package, including the script-free installer refresh.
-    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09'):
+    for previous in ('original02', 'installer02', 'build03', 'build04', 'build05', 'build06', 'build07', 'build08', 'preview09', 'build09', 'build10'):
         write(dll, 'simulated ' + previous)
         meta[previous] = digest(dll)
         write(manifest, json.dumps(meta))
@@ -118,36 +122,41 @@ def profile():
         write(cfg, 'mirror=1\ncomfort_deadzone_stand_deg=13\ncomfort_walk_follow_ms=75\ncomfort_deadzone_sprint_deg=4\nroomscale_enable=0\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_bob_pct=0\ncomfort_sway_pct=0\n')
         if previous.endswith('09'):
             write(cfg, read(cfg) + 'comfort_eye_anchor=0\n Comfort_Eye_Anchor = 1\ncomfort_down_deg=32\ncomfort_motion_trace=1\n')
+        elif previous == 'build10':
+            write(cfg, read(cfg) + 'comfort_eye_anchor=1\ncomfort_ground_anchor=0\ncomfort_forward_pct=72\n')
         saved = digest(cfg)
         run(exe, '--install', game)
         assert digest(dll) == meta['layer'] and digest(schema) == meta['schema']
         if previous.endswith('09'):
             assert [x for x in read(cfg).splitlines() if 'comfort_eye_anchor' in x.lower()] == ['comfort_eye_anchor=0']
             assert 'comfort_down_deg=32' in read(cfg) and 'comfort_motion_trace=1' in read(cfg)
-            assert saved in {digest(p) for p in config.glob('PhysicalTurning-09-*/ovr2xr.txt')}
+        elif previous == 'build10':
+            # Preserve explicit choices on an upgrade from the calibrated camera build.
+            assert 'comfort_eye_anchor=1' in read(cfg) and 'comfort_ground_anchor=0' in read(cfg)
+            assert 'comfort_forward_pct=72' in read(cfg)
+        assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous[-2:]}-*/ovr2xr.txt')}
         assert 'comfort_deadzone_sprint_deg=4' in read(cfg) and 'roomscale_enable=0' in read(cfg)
         assert 'comfort_deadzone_stand_deg=13' in read(cfg) and 'comfort_walk_follow_ms=75' in read(cfg)
         assert 'comfort_body_lock=1' in read(cfg) and 'comfort_body_lock_lean_cm=0' in read(cfg)
         assert 'comfort_bob_pct=0' in read(cfg) and 'comfort_sway_pct=0' in read(cfg)
         assert meta[previous] in {digest(p) for p in config.glob(f'PhysicalTurning-{previous[-2:]}-*/LibOVRRT64_1.dll')}
         assert digest(backup / dll.name) == original[dll]
-    # Explicitly opt back into the old camera path after upgrading. An ordinary reinstall keeps edits.
-    write(cfg, read(cfg).replace('comfort_eye_anchor=0', 'comfort_eye_anchor=1') +
-          'comfort_ground_anchor=0\ncomfort_animation_lock=0\ncomfort_stand_follow_ms=0\ncomfort_direction_deg=0\n')
+    # An ordinary reinstall keeps edits, including a disabled crouch transition.
+    write(cfg, read(cfg) + 'comfort_crouch_blend_ms=0\ncomfort_animation_lock=0\ncomfort_stand_follow_ms=0\ncomfort_direction_deg=0\n')
     saved = digest(cfg)
     run(exe, '--install', game)
     assert digest(cfg) == saved and digest(dll) == meta['layer']
-    # Apply the optional profile on an existing 10 and on direct 08 and 09 upgrades.
+    # Apply the optional profile on an existing 11 and upgrades from 08 through 10.
     # Include duplicate and mixed-case old settings to check last-value behavior.
     untouched = ['mirror=1', 'roomscale_enable=0', 'comfort_deadzone_crouch_deg=2']
-    for previous in ('10', '08', '09'):
-        if previous != '10':
+    for previous in ('11', '08', '09', '10'):
+        if previous != '11':
             write(dll, 'simulated build' + previous)
             write(ready, meta['build' + previous])
         write(cfg, '\n'.join(untouched) + '\ncomfort_walk_follow_ms=5\ncomfort_sprint_follow_ms=5\n'
               'comfort_stand_follow_ms=25\ncomfort_body_lock=0\ncomfort_body_lock_lean_cm=0\n'
               'comfort_animation_lock=0\ncomfort_bob_pct=3\ncomfort_sway_pct=5\ncomfort_armed_heading=0\n'
-              'comfort_camera_gap_ms=0\ncomfort_down_deg=0\ncomfort_forward_pct=0\ncomfort_eye_anchor=1\ncomfort_ground_anchor=0\n'
+              'comfort_crouch_blend_ms=0\ncomfort_camera_gap_ms=0\ncomfort_down_deg=0\ncomfort_forward_pct=0\ncomfort_eye_anchor=1\ncomfort_ground_anchor=0\n'
               'comfort_forced_rotation=1\ncomfort_straight_deg=20\ncomfort_strafe_pct=0\n'
               'comfort_direction_deg=0\n Comfort_direction_deg = 29')
         saved = digest(cfg)
@@ -156,14 +165,14 @@ def profile():
         assert saved in {digest(p) for p in config.glob(f'PhysicalTurning-{previous}-*/ovr2xr.txt')}
         expected = untouched + ['comfort_body_follows_head=1'] + [f'{k}={v}' for k, v in recommended.items()]
         assert sorted(read(cfg).splitlines()) == sorted(expected)
-        snapshots = set(config.glob('PhysicalTurning-10-*'))
+        snapshots = set(config.glob('PhysicalTurning-11-*'))
         run(exe, '--install-defaults', game)
-        assert set(config.glob('PhysicalTurning-10-*')) == snapshots
+        assert set(config.glob('PhysicalTurning-11-*')) == snapshots
         assert digest(backup / dll.name) == original[dll]
     run(exe, '--restore', game)
     assert all(digest(path) == expected for path, expected in original.items())
     assert not schema.exists() and not backup.exists()
-    print('Install, mismatch refusal, 01 to 09 upgrades, one-time eye migration, movement defaults, saved settings, idempotency and restore passed.')
+    print('Install, mismatch refusal, 01 to 10 upgrades, one-time eye migration, movement defaults, saved settings, idempotency and restore passed.')
 
 
 def launcher():
@@ -195,7 +204,7 @@ def launcher():
     check_data()
     assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
     settings = config / 'ovr2xr.txt'
-    write(settings, read(settings) + '\ncomfort_stand_follow_ms=90\ncomfort_deadzone_stand_deg=18\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_direction_deg=0\ncomfort_ground_anchor=0\ncomfort_eye_anchor=1\n')
+    write(settings, read(settings) + '\ncomfort_stand_follow_ms=90\ncomfort_deadzone_stand_deg=18\ncomfort_body_lock=1\ncomfort_body_lock_lean_cm=0\ncomfort_direction_deg=0\ncomfort_ground_anchor=0\ncomfort_eye_anchor=1\ncomfort_crouch_blend_ms=0\n')
     flat = {p: digest(p) for p in (config / 'flat_coop').rglob('*') if p.is_file()}
     assert flat
     mode('flat')
@@ -205,12 +214,12 @@ def launcher():
     assert digest(schema) == meta['schema'] and digest(dll) == meta['layer']
     assert 'comfort_body_lock_lean_cm=0' in read(settings) and 'comfort_body_lock=1' in read(settings)
     assert 'comfort_stand_follow_ms=90' in read(settings) and 'comfort_deadzone_stand_deg=18' in read(settings)
-    assert 'comfort_direction_deg=0' in read(settings)
+    assert 'comfort_direction_deg=0' in read(settings) and 'comfort_crouch_blend_ms=0' in read(settings)
     assert 'comfort_ground_anchor=0' in read(settings) and 'comfort_eye_anchor=1' in read(settings)
     assert all(digest(path) == expected for path, expected in flat.items())
     run(exe, '--restore', game)
     assert digest(dll, 'md5') == meta['stock'].lower()
-    print('Official download, stock install, Build 10, flat co-op, return to VR and stock restore passed.')
+    print('Official download, stock install, Build 11, flat co-op, return to VR and stock restore passed.')
 
 
 with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
@@ -220,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix='DLVR test ') as base:
     (game / 'DW').mkdir(parents=True)
     write(game / 'DyingLightGame.exe', 'inert fixture')
     dll, schema = game / 'LibOVRRT64_1.dll', config / 'launcher_schema.json'
-    bundle = shutil.copytree(Path('physical-build'), work / 'Build 10')
-    exe, manifest = bundle / 'Build10.exe', bundle / 'build.json'
+    bundle = shutil.copytree(Path('physical-build'), work / 'Build 11')
+    exe, manifest = bundle / 'Build11.exe', bundle / 'build.json'
     meta = json.loads(read(manifest))
     {'profile': profile, 'launcher': launcher}[sys.argv[1]]()

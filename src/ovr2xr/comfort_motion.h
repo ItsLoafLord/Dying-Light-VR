@@ -15,6 +15,7 @@ struct Settings {
     int strafePct = 100;
     int forwardPct = 100;
     int gapMs = 80;
+    int crouchMs = 100;
     int downDeg = 55;
     bool sharedHeading = true;
     bool armedHeading = true;
@@ -139,8 +140,9 @@ struct GroundFilter {
     float center[3]{}, stairs = 0;
     bool locked = false, seeded = false;
     Delta output{};
-    float priorX = 0, priorZ = 0;
-    bool haveStride = false;
+    float strideLengths[4]{}, strideOffset = 0;
+    float priorDirX = 0, priorDirZ = 0;
+    unsigned strideCount = 0;
     bool direct = false, bridging = false;
     unsigned confirmedTick = 0;
     uint64_t confirmedMs = 0;
@@ -163,29 +165,52 @@ struct GroundFilter {
                dx*dx + dz*dz <= 0.16f*0.16f;
     }
 
-    // Short-period unevenness in the game's walk origin survives an
-    // animation lock. Subtract a quarter of the second difference: an
-    // alternating error cancels, constant speed has zero lag. Normalize
-    // the previous displacement to this tick's duration. Never integrate
-    // the offset or pass it back to locomotion or the tracked pose.
+    void resetStride()
+    {
+        strideCount = 0;
+        strideOffset = 0;
+        output.offsetX = output.offsetZ = 0;
+    }
+
+    // Game tick durations can alternate even at a steady headset refresh.
+    // Compare actual travel per tick: scaling by dt would reproduce that
+    // same oscillation. Offset only along the current heading so a steering
+    // change never carries a sideways offset from an earlier direction.
     void smoothStride(const Sample& s, float dx, float dz, float gain)
     {
-        output.offsetX = output.offsetZ = 0;
-        const bool valid = gain > 0 && s.travel != Travel::Idle && s.moving && last.moving && s.travel == last.travel &&
-            !resumed && s.dt <= 0.035f && last.dt <= 0.035f &&
-            dx*dx + dz*dz < 100.0f*s.dt*s.dt;
-        if (valid && haveStride && dx*priorX + dz*priorZ > 0) {
-            const float ratio = s.dt / last.dt;
-            const float x = 0.25f*(priorX*ratio - dx);
-            const float z = 0.25f*(priorZ*ratio - dz);
-            const float length = std::sqrt(x*x + z*z);
-            const float scale = gain * (length > 0.006f ? 0.006f/length : 1.0f);
-            output.offsetX = x * scale;
-            output.offsetZ = z * scale;
+        const float distance2 = dx*dx + dz*dz;
+        if (!(gain > 0 && s.moving && last.moving && s.travel != Travel::Idle &&
+              s.travel == last.travel && !resumed && s.tick-last.tick == 1 &&
+              s.dt > 0 && s.dt <= 0.035f && last.dt > 0 && last.dt <= 0.035f &&
+              distance2 >= 0.012f*0.012f && distance2 < 100.f*s.dt*s.dt)) {
+            resetStride();
+            return;
         }
-        priorX = dx;
-        priorZ = dz;
-        haveStride = valid;
+        const float length = std::sqrt(distance2);
+        const float x = dx/length, z = dz/length;
+        if (strideCount && x*priorDirX + z*priorDirZ < 0.985f) { resetStride(); }
+        const auto& h = strideLengths;
+        if (strideCount == 4) {
+            const float mean = 0.25f*(h[0]+h[1]+h[2]+h[3]);
+            const float error = mean-length;
+            // Leave sustained acceleration, braking and abrupt speed changes
+            // untouched. Permit normal timing noise at higher refresh rates.
+            const float a = length-h[0], b = h[0]-h[1], c = h[1]-h[2];
+            const bool ramp = (a>0.001f && b>0.001f && c>0.001f) ||
+                              (a<-0.001f && b<-0.001f && c<-0.001f);
+            if (ramp || std::fabs(error) > std::fmax(0.0065f, 0.26f*mean)) {
+                resetStride();
+            } else {
+                strideOffset = Limit(0.50f*strideOffset + 0.55f*error, -0.006f, 0.006f);
+            }
+        }
+        if (strideCount < 4) { ++strideCount; }
+        for (unsigned i=strideCount-1; i>0; --i) { strideLengths[i] = strideLengths[i-1]; }
+        strideLengths[0] = length;
+        priorDirX = x;
+        priorDirZ = z;
+        output.offsetX = x*gain*strideOffset;
+        output.offsetZ = z*gain*strideOffset;
     }
 
     // A missed read must never extend the lifetime of the reference. Age
@@ -217,7 +242,8 @@ struct GroundFilter {
             event = retain ? "grace-expired" : why;
             return;
         }
-        seeded = resumed = haveStride = bridging = false;
+        seeded = resumed = bridging = false;
+        resetStride();
         output = {};
         stairs = 0;
         if (!paused) { paused = why; }
@@ -274,7 +300,7 @@ struct GroundFilter {
         seeded = event != nullptr;
         if (seeded) {
             last = s;
-            haveStride = false;
+            resetStride();
             locked = lock;
             direct = cfg.eyeAnchor;
             output = {};

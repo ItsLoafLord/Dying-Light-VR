@@ -1718,6 +1718,8 @@ const Setting kSettings[] = {
           "Independent eye position", "VR Comfort", "Use the Build 09 eye position instead of Grounded camera. Requires Camera animation lock and Body Lock or Roomscale off."),
     S_INT("comfort_camera_gap_ms", dlvr::physical::tuning.gapMs, 0, 150,
           "Camera lock continuity (ms)", "VR Comfort", "Hold camera stabilization through brief changes in ground contact. Set to zero to skip the hold. Jumps and climbs keep their own motion."),
+    S_INT("comfort_crouch_blend_ms", dlvr::physical::tuning.crouchMs, 0, 250,
+          "Crouch transition (ms)", "VR Comfort", "Grounded camera eases the vertical correction out when crouching and back in when standing. Zero switches immediately. Horizontal stabilization stays active."),
     S_INT("comfort_forward_pct", dlvr::physical::tuning.forwardPct, 0, 100,
           "Forward smoothing (%)", "VR Comfort", "Reduce small horizontal jolts while moving forward with Camera animation lock on. Zero disables this correction. Stick speed and head tracking stay direct."),
     S_BOOL("comfort_motion_trace", dlvr::physical::tuning.motionTrace,
@@ -8874,7 +8876,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
         if (dlvr::physical::tuning.motionTrace) {
-            LOG("[FRAME10] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+            LOG("[FRAME11] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
                 static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
                 g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
         }

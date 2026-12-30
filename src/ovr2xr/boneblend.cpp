@@ -34585,11 +34585,11 @@ void EpPhysCrouch(__int64 a1)
 
 // Read the unpitched spine term used in HandTwistViewCorrection. The
 // game's lagged spine plus R minus S already excludes physical head motion.
-bool ComfortReadSpine(uintptr_t vis, float out[3])
+bool ComfortReadSpine(uintptr_t vis, float out[3], float& duck)
 {
     __try {
-        const float duck = *reinterpret_cast<const float*>(vis + kEpDuckOff);
-        if (!(duck >= 0 && duck <= 0.001f)) { return false; }
+        duck = *reinterpret_cast<const float*>(vis + kEpDuckOff);
+        if (!(duck >= 0 && duck <= 1)) { return false; }
         const float* lag = reinterpret_cast<const float*>(vis + 16724);
         const float* r = reinterpret_cast<const float*>(vis + 17448);
         const float* s = reinterpret_cast<const float*>(vis + 17484);
@@ -34603,6 +34603,8 @@ struct GroundTrace {
     unsigned tick = 0;
     bool valid = false, calibrated = false, bridge = false, uncertain = false;
     float weight = 0, walk[3]{}, game[3]{}, corrected[3]{};
+    float duck = -1, posture = 1, local[3]{}, strideX = 0, strideZ = 0;
+    bool limited = false;
     const char* mode = "off";
 };
 static GroundTrace g_groundTrace;
@@ -34624,8 +34626,9 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION10] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
-            "item slots relative to skeleton root | render is latest sample | clock matches FRAME10 in ms");
+        LOG("[MOTION11] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+            "item slots relative to skeleton root | local animation correction, stride world XZ | "
+            "render is latest sample | clock matches FRAME11 in ms");
     }
     float rendered[12]{};
     unsigned age = 0;
@@ -34648,19 +34651,22 @@ void MotionTraceTick()
     int melee = -99;
     if (!SwingPrimaryMeleeState(&melee)) { melee = -99; }
     const float chestYaw = atan2f(chest[1], chest[9]) * 57.2957795f;
-    LOG("[MOTION10] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION11] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
         "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
         "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
         "walk=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f corrected=%.4f,%.4f,%.4f "
-        "renderValid=%d renderAge=%u render=%.4f,%.4f,%.4f",
+        "renderValid=%d renderAge=%u render=%.4f,%.4f,%.4f "
+        "duck=%.3f transition=%.3f limited=%d local=%.4f,%.4f,%.4f strideX=%.5f strideZ=%.5f dt=%.5f travel=%d",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
         g_motionItems.valid, item[0][0], item[0][1], item[0][2], item[1][0], item[1][1], item[1][2],
         static_cast<unsigned long long>(now), tr.tick, tr.valid, tr.mode, tr.calibrated, tr.weight, tr.uncertain, tr.bridge,
         tr.walk[0], tr.walk[1], tr.walk[2], tr.game[0], tr.game[1], tr.game[2],
-        tr.corrected[0], tr.corrected[1], tr.corrected[2], haveRender, age, rendered[3], rendered[7], rendered[11]);
+        tr.corrected[0], tr.corrected[1], tr.corrected[2], haveRender, age, rendered[3], rendered[7], rendered[11],
+        tr.duck, tr.posture, tr.limited, tr.local[0], tr.local[1], tr.local[2], tr.strideX, tr.strideZ,
+        camyaw::follow::g_motionDt, static_cast<int>(camyaw::follow::g_travel));
 }
 } // namespace playertail
 
@@ -34736,7 +34742,7 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     };
     if (cfg.strength <= 0) { skip("disabled"); return; }
     if (RigClimbStateBlocked() || ClimbActive()) { skip("climbing"); return; }
-    if (BodyFollowCrouched()) { skip("crouch"); return; }
+    if (!grounded && BodyFollowCrouched()) { skip("crouch"); return; }
     if (!ComfortOnFoot()) {
         const auto issue = camyaw::g_walkIssue;
         skip(issue.reason ? issue.reason : "walk-stale", issue.transient);
@@ -34746,7 +34752,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     if (now - camyaw::follow::g_htvMs > 100) { skip("facing-stale"); return; }
     if (!HtvOwner(a1, s.player)) { skip("owner-read", true); return; }
     if (s.player != camyaw::follow::g_htvObj) { skip("owner-changed"); return; }
-    if (!ComfortReadSpine(s.vis, s.spine)) { skip("spine-read", true); return; }
+    float duck = 0;
+    if (!ComfortReadSpine(s.vis, s.spine, duck)) { skip("spine-read", true); return; }
+    if (cfg.motionTrace) { g_groundTrace.duck = duck; }
+    if (!grounded && duck > 0) { skip("crouch"); return; }
     const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root, s.uncertainWalk);
     if (issue.reason) { skip(issue.reason, issue.transient); return; }
     if (!grounded && s.uncertainWalk && (playertail::itemrel::g_rhJumpType != 0 ||
@@ -34755,7 +34764,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         return;
     }
     float rotation[9]{}, local[3]{}, world[3]{};
-    headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
+    // A refused hand-twist adjustment must not rotate the ground reference.
+    // Its vector is already zero on refusal. Use the same validated facing
+    // for both the incoming eye and the outgoing correction.
+    headfollow::FoldYawMat((grounded || twistApplied) ? camyaw::follow::g_htvGapDeg : 0, rotation);
     float base[3]{};
     const bool direct = cfg.lockAnimation && (cfg.eyeAnchor || grounded);
     if (direct) {
@@ -34796,10 +34808,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             !playertail::itemrel::RhDefOn() && !playertail::itemrel::RhReactOn();
         const bool airborne = playertail::itemrel::RhVaultOn() ||
             (s.uncertainWalk && (playertail::itemrel::RhReactOn() || playertail::itemrel::RhDefOn()));
-        correction = anchor.update(s, cfg, quiet, airborne, CamEyeForward, CamEyeUpMm);
+        correction = anchor.update(s, cfg, quiet, airborne, CamEyeForward, CamEyeUpMm, duck, rotation);
         if (!state.last.player) { waiting = {}; stopped(); return; }
         if (!anchor.ready || waiting.last.player) {
-            if (anchor.weight >= 1 || airborne || s.uncertainWalk) {
+            if (duck > 0 || anchor.weight >= 1 || airborne || s.uncertainWalk) {
                 waiting = {};
             } else {
                 auto fallback = s;
@@ -34834,7 +34846,8 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             tr.game[i] = s.root[i] + base[0]*col[0] + base[1]*col[1] + base[2]*col[2];
             tr.corrected[i] = tr.game[i] + twist[0]*col[0] + twist[1]*col[1] + twist[2]*col[2];
         }
-        if (!(std::fabs(world[i]) < (cfg.lockAnimation ? 0.26f : 0.08f))) { skip("correction-limit"); return; }
+        const float guard = grounded ? physical::GroundAnchor::worldLimit : (cfg.lockAnimation ? 0.26f : 0.08f);
+        if (!(std::fabs(world[i]) < guard)) { skip("correction-limit"); return; }
     }
     if (state.seeded || state.resumed) {
         LOG("boneblend: [CAMLOCK_EVENT] %s reason=%s previous=%s tick=%u moving=%d gap=%u",
@@ -34881,6 +34894,11 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         auto& tr = g_groundTrace;
         tr.calibrated = anchor.ready;
         tr.weight = anchor.weight;
+        tr.posture = anchor.crouch.progress;
+        tr.limited = anchor.limited;
+        for (int i=0; i<3; ++i) { tr.local[i] = correction.local[i]; }
+        tr.strideX = correction.offsetX;
+        tr.strideZ = correction.offsetZ;
         tr.uncertain = s.uncertainWalk;
         tr.bridge = state.bridging;
         tr.valid = true;

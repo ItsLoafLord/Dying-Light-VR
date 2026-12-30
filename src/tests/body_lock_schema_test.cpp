@@ -43,6 +43,7 @@ int main(int argc, char** argv)
         {"comfort_shared_heading","1",1}, {"comfort_armed_heading","1",1},
         {"comfort_down_deg","55",75}, {"comfort_eye_anchor","0",1}, {"comfort_ground_anchor","1",1},
         {"comfort_camera_gap_ms","80",150}, {"comfort_forward_pct","100",100},
+        {"comfort_crouch_blend_ms","100",250},
         {"comfort_motion_trace","0",1}
     };
     for (const auto& c : controls) {
@@ -97,5 +98,6 @@ int main(int argc, char** argv)
     CHECK(CurrentValue(*anim, cfg) == "1" && CurrentValue(*lean, cfg) == "0");
     CHECK(Visible(*rate, cfg, rows) && CurrentValue(*rate, cfg) == "0" && CurrentValue(*stand, cfg) == "12");
     CHECK(CurrentValue(*direction, cfg) == "0" && CurrentValue(*straight, cfg) == "15");
-    std::cout << "Build 10 defaults, independent movement angle, follow rates, Body Lock, camera lock and saved zeros passed.\n";
+    CHECK(CurrentValue(*FindRow(rows, "comfort_crouch_blend_ms"), cfg) == "0");
+    std::cout << "Build 11 defaults, independent movement angle, follow rates, Body Lock, camera lock, crouch transition and saved zeros passed.\n";
 }

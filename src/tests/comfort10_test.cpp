@@ -198,7 +198,9 @@ static void stride(unsigned hz)
             const auto repeat=r.write();
             CHECK(d.offsetX==repeat.offsetX && d.offsetZ==repeat.offsetZ);
             CHECK((axis==0 ? d.offsetZ : d.offsetX)==0);
-            if (i>=3) { CHECK(closeEnough(s.root[axis]+(axis==0 ? d.offsetX : d.offsetZ),travel)); }
+            // The four-step filter settles with <1 mm of the original
+            // +/-3 mm jitter, regardless of axis, sign or refresh rate.
+            if (i>=10) { CHECK(std::fabs(s.root[axis]+(axis==0 ? d.offsetX : d.offsetZ)-travel)<0.001f); }
         }
         if (dir==Travel::Forward) { r.cfg.forwardPct=0; } else { r.cfg.strafePct=0; }
         r.tick(); s.root[axis]+=speed*s.dt*0.5f;

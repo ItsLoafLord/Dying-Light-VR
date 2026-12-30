@@ -10,15 +10,49 @@ inline bool UseGroundAnchor(const Settings& cfg, bool roomscale, bool bodyLock)
 }
 
 struct GroundAnchor {
+    // Keep the horizontal and vertical bounds independent. A torso swing
+    // during a downward look can exceed 40 cm without moving the player.
+    // A large height change must never reduce horizontal stabilization.
+    static constexpr float maxHorizontal = 0.60f;
+    static constexpr float maxVertical = 0.25f;
+    static constexpr float worldLimit = 0.66f; // > hypot(0.60, 0.25) after rotation
     GroundFilter motion{}; // shares stride correction, sample history and event reporting
     uintptr_t player = 0, vis = 0;
     float forward = 0, up = 0;
     bool ready = false;
     float neutral[3]{}, start[3]{}, dwell = 0, weight = 0, uncertainTime = 0;
     unsigned samples = 0;
-    bool confirmed = false;
+    bool confirmed = false, limited = false;
 
-    // Traversal, crouch, fixed grabs and camera ownership guards must
+    // Only retain the local animation correction, before slider and contact
+    // weights. The game and PhysCrouchReportLiftY already coordinate height.
+    // Never blend the walk origin or a tracked head position.
+    struct Crouch {
+        bool active = false;
+        float from = 0, last = 0, progress = 1;
+
+        void advance(bool down, float dt, int ms)
+        {
+            if (active != down) {
+                active = down;
+                from = last;
+                progress = 0;
+            } else if (ms > 0) {
+                progress = Limit(progress + dt*1000.f/ms, 0, 1);
+            }
+            if (ms <= 0) { progress = 1; }
+        }
+
+        float apply(float standing)
+        {
+            const float t = progress*progress*(3-2*progress);
+            const float target = active ? 0.f : standing;
+            last = (1-t)*from + t*target;
+            return last;
+        }
+    } crouch{};
+
+    // Traversal, fixed grabs and camera ownership guards must
     // immediately yield to the game. Keep only the standing calibration.
     void pause(const char* reason)
     {
@@ -26,7 +60,8 @@ struct GroundAnchor {
         motion.event = reason;
         samples = 0;
         dwell = weight = uncertainTime = 0;
-        confirmed = false;
+        confirmed = limited = false;
+        crouch = {};
     }
 
     void calibrate(const Sample& s, bool quiet)
@@ -57,15 +92,22 @@ struct GroundAnchor {
     }
 
     Delta update(const Sample& s, const Settings& cfg, bool quiet, bool airborne,
-                 float eyeForward, float eyeUp)
+                 float eyeForward, float eyeUp, float duck = 0, const float* yaw = nullptr)
     {
-        if (!s.player || !s.vis || !s.walk || !s.body || !(s.dt > 0 && s.dt <= 0.10f)) {
+        if (!s.player || !s.vis || !s.walk || !s.body || !(s.dt > 0 && s.dt <= 0.10f) ||
+            !(duck >= 0 && duck <= 1)) {
             pause("invalid-sample");
             return {};
         }
         for (int i=0; i<3; ++i) {
+            // The standing eye is in the view frame, the spine in body
+            // space. A crouch can lower the eye by another 80 cm while the
+            // spine sample is still catching up. Never apply that drop as
+            // a correction, even when the pose is valid.
+            const float spine = yaw ? yaw[i]*s.spine[0]+yaw[i+3]*s.spine[1]+yaw[i+6]*s.spine[2] : s.spine[i];
+            const float allowance = 0.55f + (i == 1 ? 0.80f*duck : 0.f);
             if (!std::isfinite(s.root[i]) || !(std::fabs(s.point[i]) <= 3) ||
-                !(std::fabs(s.spine[i]) <= 3) || std::fabs(s.point[i]-s.spine[i]) > 0.55f) {
+                !(std::fabs(s.spine[i]) <= 3) || !(std::fabs(s.point[i]-spine) <= allowance)) {
                 pause("invalid-pose");
                 return {};
             }
@@ -92,8 +134,11 @@ struct GroundAnchor {
         if (!last.player || ticks) {
             const bool continuous = last.player && ticks == 1;
             const bool wasGrounded = confirmed && !last.uncertainWalk;
-            if (!continuous) { samples = 0; m.haveStride = false; m.stairs = 0; }
-            calibrate(s, quiet && !airborne);
+            // Keep an in-progress height transition across a short gap.
+            // pause() already clears it on a stale or discontinuous walk.
+            if (!continuous) { samples = 0; m.resetStride(); m.stairs = 0; }
+            calibrate(s, quiet && !airborne && duck == 0);
+            crouch.advance(duck > 0, s.dt, cfg.crouchMs);
             if (airborne) {
                 confirmed = false;
             } else if (!s.uncertainWalk) {
@@ -125,20 +170,31 @@ struct GroundAnchor {
                 ? Limit((m.stairs - (step ? dy : 0))*std::exp(-s.dt/0.080f), -0.08f, 0.08f) : 0;
             m.output.stepY = gain*m.stairs;
             m.last = s;
+        } else if (crouch.active != (duck > 0)) {
+            // A posture change can land between the two native writes.
+            // Do not age the transition or cancel new crouch height.
+            if (!ready) { samples = 0; }
+            crouch.advance(duck > 0, 0, cfg.crouchMs);
         }
+        limited = false;
         Delta out = m.output;
         if (!ready || weight <= 0) { return out; }
-        float length2 = 0;
-        for (int i=0; i<3; ++i) {
-            const float keep = Percent(i == 1 ? cfg.bob : cfg.sway);
-            out.local[i] = (neutral[i]-s.point[i]) * (1-keep) * Percent(cfg.strength) * weight;
-            length2 += out.local[i]*out.local[i];
+        // At full strength, eye + residual = calibrated offset, even if
+        // the torso realigns between the two eye writes. Keep the actual
+        // head, neck arc, walk position and held-item transforms live.
+        const float x = neutral[0]-s.point[0], z = neutral[2]-s.point[2];
+        const float length2 = x*x+z*z;
+        const float gain = Percent(cfg.strength)*weight;
+        float horizontal = gain*(1-Percent(cfg.sway));
+        if (length2 > maxHorizontal*maxHorizontal) {
+            horizontal *= maxHorizontal/std::sqrt(length2);
+            limited = true;
         }
-        const float cap = 0.25f*weight;
-        if (length2 > cap*cap) {
-            const float scale = cap/std::sqrt(length2);
-            for (auto& v : out.local) { v *= scale; }
-        }
+        out.local[0] = x*horizontal;
+        out.local[2] = z*horizontal;
+        const float y = neutral[1]-s.point[1];
+        if (!crouch.active && std::fabs(y) > maxVertical) { limited = true; }
+        out.local[1] = crouch.apply(Limit(y,-maxVertical,maxVertical))*gain*(1-Percent(cfg.bob));
         return out;
     }
 };

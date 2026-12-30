@@ -1,33 +1,34 @@
-# Dying Light VR 1.2.7 · Build 10
+# Dying Light VR 1.2.7 · Build 11
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 10 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 11 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 10
+## New in Build 11
 
-- **Grounded camera** is on by default. It uses the player's walking position and a calibrated standing eye height to reduce running bob and sway. After loading into gameplay, stand still on level ground, look straight ahead and let go of the movement stick. Give it a second. The earlier lock stays available until the camera gets about 0.2 seconds of steady samples.
-- **Independent eye position** starts off. Turning it on selects the Build 09 camera path for comparison. Keep it off to use Grounded camera.
-- The melee detector clears its motion history on a tracking origin change or an implausibly large pose jump. This helps prevent false swings when recentering.
-- **Record movement diagnostics** now runs for the session while enabled. It records movement, camera and timing data in the local log.
+- **Grounded camera** keeps a calibrated horizontal eye position when the torso rotates under your view. Looking down with a weapon equipped can move the animated eye far enough to exceed the earlier 25 cm correction limit. Horizontal and vertical corrections now have separate bounds. Body Lock's lean limit is independent.
+- **Forward smoothing** and **Strafe and reverse smoothing** compare each step with four recent steps in the same direction. They reduce uneven travel past nearby walls. The correction is limited to 6 mm along your current direction of travel and clears on stops, reversals and sharp turns.
+- **Crouch transition** starts at 100 ms. The grounded camera keeps horizontal stabilization through normal crouches. It eases out the standing height correction while the game lowers the character, then eases it back in when you stand up. Physical head tracking remains live. Climbing, fixed grabs and scripted cameras still take priority.
+
+After loading, stand still on level ground and look straight ahead with the movement stick released for a second. The camera needs about 0.2 seconds of steady standing samples. Keep **Grounded camera** on and **Independent eye position** off for these changes.
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build10.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build11.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 09 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 10** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 10** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 10**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 10 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 11** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 11** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 11**. If already on 1.2.7, use Launch Flat directly. |
 
-**Upgrading from Build 09 or earlier?** Leave **Use Build 10 movement defaults** unchecked to keep your settings. When upgrading either Build 09 release, the installer switches **Independent eye position** off once. A normal reinstall keeps subsequent changes. **Grounded camera** defaults to on. If you previously enabled movement diagnostics, switch it off when you finish testing.
+**Upgrading from Build 10?** Leave **Use Build 11 movement defaults** unchecked to keep your settings. The new crouch transition defaults to 100 ms. When upgrading either Build 09 release, the installer switches **Independent eye position** off once. A normal reinstall keeps subsequent changes. **Grounded camera** defaults to on. If you previously enabled movement diagnostics, switch it off when you finish testing.
 
-Check **Use Build 10 movement defaults** to reset body following, movement angles, Body Lock and its lean limit, stick assist, smoothing, camera options and movement diagnostics. The installer keeps your crouch angle and stair setting.
+Check **Use Build 11 movement defaults** to reset body following, movement angles, Body Lock and its lean limit, stick assist, smoothing, camera options and movement diagnostics. The installer keeps your crouch angle and stair setting.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 10. They can replace the custom layer. The launcher may offer newer upstream releases.
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 11. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 09 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 10 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -55,9 +56,11 @@ Grounded camera needs **Camera animation lock** on, **Independent eye position**
 
 | Grounded camera | Independent eye position | Camera path with animation lock and Body Lock on |
 | --- | --- | --- |
-| On | Off | Build 10 walking position and calibrated standing height |
+| On | Off | Build 11 calibrated camera with crouch transitions |
 | Off | Off | Earlier spine and eye lock |
 | Either | On | Build 09 independent eye position |
+
+**Crouch transition** controls only the vertical animation correction during a grounded crouch or stand. Set it to 0 ms for an immediate change. It leaves your crouch detection threshold and body turning settings alone.
 
 **Camera lock continuity** sets how long the lock can cover brief changes in walking state when the movement data is valid. It starts at 80 ms. Set it to zero to disable this allowance. Jumps, climbs and drops still use the game's travel.
 
@@ -104,6 +107,7 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Grounded camera | On | On or off |
 | Independent eye position | Off | On or off |
 | Camera lock continuity | 80 ms | 0–150 ms |
+| Crouch transition | 100 ms | 0–250 ms |
 | Record movement diagnostics | Off | On or off |
 | Camera animation lock | On | On or off |
 | Camera stabilization | 100% | 0–100% |
@@ -118,7 +122,7 @@ With the lock off, stabilization reduces short spine oscillations. With either s
 
 ## First check
 
-1. In a clear play space, stand still looking level for a moment. Watch a nearby doorframe while turning 90° empty-handed, then with a pipe equipped. Look down and check the collar, hands, belt and feet. Recenter with your hands still and check for an unintended attack.
+1. In a clear play space, stand still looking level for a moment. Watch a nearby doorframe while turning 90° empty-handed, then with a pipe equipped. Look down at your feet and turn slowly with the pipe out. Check for a sideways jump when the torso catches up. Crouch and stand once with the button and once physically. Recenter with your hands still and check for an unintended attack.
 2. Start and stop in a straight corridor. Sprint, strafe both ways, then back up. Cross a curb, climb stairs, jump and land. Try a kick, stop and run again. Check for a sudden camera shift as you return to walking.
 3. Grab a ledge before the body finishes turning. Look over each shoulder, add the second hand and release one hand at a time. The view should stay free while the body waits for the last release. Compare with a two-handed weapon. The log records fixed grips under `[GRABTURN]`.
 4. Compare a small lean at 0 cm and 5 cm with Body Lock on. Check that your feet stay put and crouching still works. Switch Body Lock off and return to center to test physical walking if Roomscale is enabled.
@@ -128,7 +132,7 @@ With the lock off, stabilization reduces short spine oscillations. With either s
 
 Turn on **VR Comfort → Record movement diagnostics** before reproducing the issue. Standing still briefly and then jumping makes it easier to match video to the log. Include a straight run, an uneven surface and a stop. Turn recording off after the test and collect the launcher logs before opening the game again.
 
-While enabled, [MOTION10] in dlvr_ovr2xr.log records the walk position, tracked movement, game camera, corrected eye position and latest rendered camera sample. [FRAME10] records frame timing in milliseconds. Match entries by clock and check sampleTick and renderAge. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
+While enabled, `[MOTION11]` in dlvr_ovr2xr.log records the walk position, tracked movement, game camera, corrected eye position and latest rendered camera sample. `[FRAME11]` records frame timing in milliseconds. Match entries by `clock` and check `sampleTick` and `renderAge`. The motion trace also records the game crouch amount, transition progress, correction limit flag, local animation correction, horizontal stride offsets, game tick duration in seconds and travel direction. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
 
 The Windows build opens the installer window and exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
 

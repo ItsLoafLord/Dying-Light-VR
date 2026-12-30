@@ -52,9 +52,9 @@ static void lateral(int hz)
             const auto repeat = filter.update(s,cfg);
             CHECK(repeat.offsetX == d.offsetX && repeat.offsetZ == d.offsetZ);
             CHECK(closeEnough(sideways ? d.offsetZ : d.offsetX,0));
-            if (i<hz || i>=hz+2) {
-                CHECK(closeEnough(sideways ? d.offsetX : d.offsetZ, -noise));
-            }
+            const float offset = sideways ? d.offsetX : d.offsetZ;
+            if (i<hz) { CHECK(closeEnough(offset,0)); }
+            if (i>=hz+10) { CHECK(std::fabs(noise+offset)<0.001f); }
         }
         ++s.tick;
         s.root[axis] += speed*s.dt*0.1f;
