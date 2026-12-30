@@ -3,12 +3,20 @@ on:
   push:
     branches: ["loaf/1.2.7-physical-turning"]
   workflow_dispatch:
+    inputs:
+      image:
+        description: Windows build image
+        type: choice
+        default: windows-2025
+        options:
+          - windows-2025
+          - windows-2022
 permissions:
   contents: read
 jobs:
   windows:
     if: github.repository == 'ItsLoafLord/Dying-Light-VR'
-    runs-on: windows-2022
+    runs-on: ${{ inputs.image || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -19,6 +27,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Find the installed x64 C++ toolchain
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
+          if (!$vs) { throw 'Visual Studio C++ tools unavailable' }
+          $vcvars = Join-Path $vs.installationPath 'VC\Auxiliary\Build\vcvars64.bat'
+          if (!(Test-Path $vcvars)) { throw "Missing $vcvars" }
+          $major = ([version]$vs.installationVersion).Major
+          $generator = (cmake -E capabilities | ConvertFrom-Json).generators.name | Where-Object { $_ -like "Visual Studio $major *" } | Select-Object -First 1
+          if (!$generator) { throw "No CMake generator for Visual Studio $major" }
+          Write-Host "Using $generator at $($vs.installationPath)"
+          "DLVR_VCVARS=$vcvars" >> $env:GITHUB_ENV
+          "DLVR_GENERATOR=$generator" >> $env:GITHUB_ENV
       - name: Compile Windows installer
         shell: cmd
         run: |
@@ -26,7 +47,7 @@ jobs:
       - name: Test desktop viewer, eye offset, hands, co-op, body alignment and movement regressions
         shell: cmd
         run: |
-          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call "%DLVR_VCVARS%" || exit /b 1
           for %%T in (desktop21 forward21 reach20 holster20 coopnet_logic coopik_logic body_alignment torso16 torso17 position18 recovery19 jump17 arm17 elbowreal_logic comfort15 comfort11 stride11 comfort10 swing_recentre swing_logic comfort09 holster_logic headfollow_logic movement_direction comfort_motion rootyaw_logic crouch_logic roomscale_logic recentre_logic) do (
             cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr /Isrc\common src\tests\%%T_test.cpp /Fe:%%T.exe || exit /b 1
             %%T.exe || exit /b 1
@@ -35,7 +56,7 @@ jobs:
       - name: Render and verify the desktop pixel shader on D3D11 WARP
         shell: cmd
         run: |
-          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call "%DLVR_VCVARS%" || exit /b 1
           cl /nologo /EHsc /std:c++17 /W4 /Isrc\ovr2xr src\tests\desktop21_warp_test.cpp /Fe:desktop21_warp.exe /link d3d11.lib d3dcompiler.lib || exit /b 1
           desktop21_warp.exe || exit /b 1
       - name: Check out the build-only Oculus 1.10 headers
@@ -62,7 +83,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build -G "$env:DLVR_GENERATOR" -A x64 `
             "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" `
             "-DDLVR_BETA_BUILD=ON"
           exit $LASTEXITCODE
