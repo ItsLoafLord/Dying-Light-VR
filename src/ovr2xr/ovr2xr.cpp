@@ -1712,14 +1712,16 @@ const Setting kSettings[] = {
           "Weapon body follow", "VR Comfort", "With an item held, keep holsters aligned to the body even when reaching, aiming or swinging. Off uses the original holster rules. Fixed grabs still lock your facing."),
     S_INT("comfort_down_deg", dlvr::physical::tuning.downDeg, 0, 75,
           "Look-down stabilization (degrees)", "VR Comfort", "Start stabilizing body and travel heading at this downward angle. Lower values start sooner. Zero disables stabilization. Your view stays fully tracked."),
+    S_BOOL("comfort_ground_anchor", dlvr::physical::tuning.groundAnchor,
+          "Grounded camera", "VR Comfort", "With Camera animation lock on, stand still and look level to set your eye height. Keep Body Lock on or turn Roomscale off. Independent eye position overrides this setting."),
     S_BOOL("comfort_eye_anchor", dlvr::physical::tuning.eyeAnchor,
-          "Independent eye position", "VR Comfort", "With Camera animation lock, remove animation directly from the camera base while keeping tracked head motion. Physical Roomscale walking uses the earlier lock."),
+          "Independent eye position", "VR Comfort", "Use the Build 09 eye position instead of Grounded camera. Requires Camera animation lock and Body Lock or Roomscale off."),
     S_INT("comfort_camera_gap_ms", dlvr::physical::tuning.gapMs, 0, 150,
-          "Camera lock continuity (ms)", "VR Comfort", "Keep animation lock through brief walk-state changes on level ground. Zero restores the earlier pause behavior. Jumps and climbs keep their own motion."),
+          "Camera lock continuity (ms)", "VR Comfort", "Hold camera stabilization through brief changes in ground contact. Set to zero to skip the hold. Jumps and climbs keep their own motion."),
     S_INT("comfort_forward_pct", dlvr::physical::tuning.forwardPct, 0, 100,
           "Forward smoothing (%)", "VR Comfort", "Reduce small horizontal jolts while moving forward with Camera animation lock on. Zero disables this correction. Stick speed and head tracking stay direct."),
     S_BOOL("comfort_motion_trace", dlvr::physical::tuning.motionTrace,
-          "Record movement diagnostics", "VR Comfort", "Record up to 30 seconds of head, camera, torso and held item motion in the local mod log. Switch off and on to record again. Leave off for normal play."),
+          "Record movement diagnostics", "VR Comfort", "Record head, walk origin, camera, torso, held items and frame timing in the local log until switched off or you quit. Leave off for normal play."),
     S_BOOL("comfort_animation_lock", dlvr::physical::tuning.lockAnimation, "Camera animation lock", "VR Comfort",
            "Hold the camera steady while standing, walking and sprinting. Use 100% stabilization with 0% bob and sway for full lock. Off uses Build 04 smoothing."),
     S_INT("comfort_stabilize_pct", dlvr::physical::tuning.strength, 0, 100,
@@ -8848,8 +8850,11 @@ double HcAngleDeg(const XrQuaternionf& a, const XrQuaternionf& b)
 
 void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& decl)
 {
-    if (!DiagHiccup || !s) { return; }
     using namespace hiccup;
+    if (!s || (!DiagHiccup && !dlvr::physical::tuning.motionTrace)) {
+        g_havePrev = false;
+        return;
+    }
     const double periodMs = s->frameState.predictedDisplayPeriod / 1e6;
     const ULONGLONG nowMs = GetTickCount64();
     if (!g_said) {
@@ -8859,7 +8864,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
         LOG("[HICCUP] FIRST (logged unconditionally): per-frame hiccup log armed - display period %.2f ms; events E (xrEndFrame "
             "> 1.5 periods), G (submit gap > 1.5 periods), S (display time step >= 1.5 periods), J (declared-pose jump > 0.5 "
             "deg); turning = head yaw rate > 30 deg/s; event lines capped at 10 per second, every event counted. "
-            "diag_hiccup=1", periodMs);
+            "diag_hiccup or movement trace", periodMs);
     }
     if (periodMs <= 0.0) { return; }
     const double now = s->submitEnteredAt;
@@ -8868,6 +8873,11 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
     const double corr = haveDecl ? HcAngleDeg(decl, s->views[0].pose.orientation) : -1.0;
     if (g_havePrev && now > g_prevSubmit) {
         const double gapMs = (now - g_prevSubmit) * 1000.0;
+        if (dlvr::physical::tuning.motionTrace) {
+            LOG("[FRAME10] clock=%llu period=%.3f gap=%.3f end=%.3f step=%.3f",
+                static_cast<unsigned long long>(nowMs), periodMs, gapMs, endMs,
+                g_prevDisp > 0 && disp > g_prevDisp ? static_cast<double>(disp - g_prevDisp) / 1e6 : 0.0);
+        }
         float dy = yaw - g_prevYaw;
         while (dy > 180.0f) { dy -= 360.0f; }
         while (dy < -180.0f) { dy += 360.0f; }
@@ -8895,7 +8905,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
                 ++g_secN;
                 LOG("[HICCUP] %s%s%s%s| xrEndFrame %.2f ms (%.2f periods), submit gap %.2f ms (%.2f periods), display "
                     "time step %.2f periods, head yaw rate %.0f deg/s (%s), declared-vs-located %.2f deg (jump %.2f) | "
-                    "period %.2f ms | diag_hiccup=1",
+                    "period %.2f ms | diag_hiccup or movement trace",
                     hit[0] ? "E " : "", hit[1] ? "G " : "", hit[2] ? "S " : "", hit[3] ? "J " : "", endMs, val[0], gapMs,
                     val[1], steps, rate, turning ? "TURNING" : "still", corr, jump, periodMs);
             } else {
@@ -8912,7 +8922,7 @@ void HiccupFrame(Session* s, double endMs, bool haveDecl, const XrQuaternionf& d
         g_next = nowMs + 5000;
         LOG("[HICCUP] 5 s: %ld frames (%ld while turning) | %s %ld (turning %ld, max %.2f periods) | %s %ld (turning %ld, max "
             "%.2f periods) | %s %ld (turning %ld, max step %.2f periods) | %s %ld (turning %ld, max %.2f deg) | event lines "
-            "not printed (10/s cap) %ld | diag_hiccup=1",
+            "not printed (10/s cap) %ld | diag_hiccup or movement trace",
             g_frames, g_turn, kKind[0], g_ev[0], g_evTurn[0], g_max[0], kKind[1], g_ev[1], g_evTurn[1], g_max[1],
             kKind[2], g_ev[2], g_evTurn[2], g_max[2], kKind[3], g_ev[3], g_evTurn[3], g_max[3], g_unprinted);
         g_frames = g_turn = g_unprinted = 0;

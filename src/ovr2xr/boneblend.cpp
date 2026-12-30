@@ -54,6 +54,7 @@
 #include "weaponoffset.h"   // WeaponOffsetOnHeld - the per-weapon grip offset's live model, from CheckHeldItems (trace 20261209_1048)
 #include "headfollow_logic.h"
 #include "comfort_motion.h"
+#include "ground_anchor.h"
 #include "overlay.h"
 #include "calibscreen.h"
 #include "headpose.h"
@@ -34597,15 +34598,23 @@ bool ComfortReadSpine(uintptr_t vis, float out[3])
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Game-thread diagnostic snapshot. Render data is never an input to the lock.
+struct GroundTrace {
+    unsigned tick = 0;
+    bool valid = false, calibrated = false, bridge = false, uncertain = false;
+    float weight = 0, walk[3]{}, game[3]{}, corrected[3]{};
+    const char* mode = "off";
+};
+static GroundTrace g_groundTrace;
+
 // Game thread, once after the final weapon writes. The renderer can
 // still be showing the preceding update.
 namespace playertail {
 void MotionTraceTick()
 {
     static ULONGLONG started = 0;
-    static bool finished = false;
-    if (!physical::tuning.motionTrace) { started = 0; finished = false; return; }
-    if (finished || !g_viewAnchorObj || uipin::GamePausedForMenu()) { return; }
+    if (!physical::tuning.motionTrace) { started = 0; return; }
+    if (!g_viewAnchorObj || uipin::GamePausedForMenu()) { return; }
     const auto model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
     XrPosef pose{};
     float root[12], chest[12];
@@ -34615,14 +34624,13 @@ void MotionTraceTick()
     const auto now = GetTickCount64();
     if (!started) {
         started = now;
-        LOG("[MOTION09] start | positions in metres | head XR | root world | camera, chest and placed item slots "
-            "relative to root in world axes | camera is last render sample | item mask 1=slot0 2=slot1");
+        LOG("[MOTION10] metres | head XR | root, walk, game, corrected and render world | cam, chest and "
+            "item slots relative to skeleton root | render is latest sample | clock matches FRAME10 in ms");
     }
-    if (now - started >= 30000) {
-        LOG("[MOTION09] end | toggle off/on to record another 30 seconds");
-        finished = true;
-        return;
-    }
+    float rendered[12]{};
+    unsigned age = 0;
+    const bool haveRender = CamHookGetRenderedViewMatrix(rendered, &age);
+    const auto& tr = g_groundTrace;
     const auto q = pose.orientation;
     const float raw = atan2f(2*(q.w*q.y+q.x*q.z), 1-2*(q.x*q.x+q.y*q.y))*57.2957795f;
     const float pitch = asinf(physical::Limit(2*(q.w*q.x-q.y*q.z), -1, 1))*57.2957795f;
@@ -34631,7 +34639,7 @@ void MotionTraceTick()
     float cam[3], torso[3], item[2][3]{};
     for (int i=0; i<3; ++i) {
         const float base = root[4*i+3];
-        cam[i] = g_viewPos[i] - base;
+        cam[i] = haveRender ? rendered[4*i+3] - base : 0;
         torso[i] = chest[4*i+3] - base;
         for (int h=0; h<2; ++h) {
             if (g_motionItems.valid & (1u<<h)) { item[h][i] = g_motionItems.xyz[h][i] - base; }
@@ -34640,19 +34648,27 @@ void MotionTraceTick()
     int melee = -99;
     if (!SwingPrimaryMeleeState(&melee)) { melee = -99; }
     const float chestYaw = atan2f(chest[1], chest[9]) * 57.2957795f;
-    LOG("[MOTION09] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
+    LOG("[MOTION10] tick=%u ms=%llu yaw=%.2f pitch=%.2f body=%.2f chestYaw=%.2f grip=%d melee=%d "
         "head=%.4f,%.4f,%.4f root=%.4f,%.4f,%.4f cam=%.4f,%.4f,%.4f chest=%.4f,%.4f,%.4f "
-        "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f",
+        "mask=%u item0=%.4f,%.4f,%.4f item1=%.4f,%.4f,%.4f "
+        "clock=%llu sampleTick=%u valid=%d mode=%s ready=%d weight=%.3f uncertain=%d bridge=%d "
+        "walk=%.4f,%.4f,%.4f game=%.4f,%.4f,%.4f corrected=%.4f,%.4f,%.4f "
+        "renderValid=%d renderAge=%u render=%.4f,%.4f,%.4f",
         camyaw::follow::g_motionTick, static_cast<unsigned long long>(now-started), raw, pitch, target, chestYaw,
         camyaw::follow::g_cf.holding ? 1 : 0, melee, pose.position.x, pose.position.y, pose.position.z,
         root[3], root[7], root[11], cam[0], cam[1], cam[2], torso[0], torso[1], torso[2],
-        g_motionItems.valid, item[0][0], item[0][1], item[0][2], item[1][0], item[1][1], item[1][2]);
+        g_motionItems.valid, item[0][0], item[0][1], item[0][2], item[1][0], item[1][1], item[1][2],
+        static_cast<unsigned long long>(now), tr.tick, tr.valid, tr.mode, tr.calibrated, tr.weight, tr.uncertain, tr.bridge,
+        tr.walk[0], tr.walk[1], tr.walk[2], tr.game[0], tr.game[1], tr.game[2],
+        tr.corrected[0], tr.corrected[1], tr.corrected[2], haveRender, age, rendered[3], rendered[7], rendered[11]);
 }
 } // namespace playertail
 
-void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float eye[3], float d[3], float d1[3])
+void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float eye[3], float d[3], float d1[3],
+                   bool faceReady)
 {
-    static physical::GroundFilter state;
+    static physical::GroundAnchor anchor;
+    static physical::GroundFilter legacy, waiting;
     static struct Window {
         ULONGLONG start = 0;
         unsigned calls = 0, idle = 0, moving = 0, seeds = 0, repeats = 0, resumes = 0;
@@ -34664,6 +34680,10 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     static bool havePoint = false;
     auto cfg = physical::tuning;
     if (RoomscaleEnable && !ComfortBodyLock) { cfg.eyeAnchor = false; }
+    const bool grounded = physical::UseGroundAnchor(cfg, RoomscaleEnable, ComfortBodyLock);
+    if (!grounded && anchor.player) { anchor = {}; waiting = {}; havePoint = false; }
+    if (grounded && legacy.last.player) { legacy = {}; havePoint = false; }
+    auto& state = grounded ? anchor.motion : legacy;
     const ULONGLONG now = GetTickCount64();
     if (!w.start) { w.start = now; }
     if (now - w.start >= 5000) {
@@ -34672,9 +34692,9 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
             cfg.lockAnimation ? 1 : 0, cfg.strength, cfg.bob, cfg.sway, w.calls, w.idle, w.moving, w.seeds, w.repeats,
             w.maxIdle * 1000.0f, w.maxMove * 1000.0f, w.calls - w.idle - w.moving, w.resumes, w.maxStep * 1000.0f);
         LOG("boneblend: [STRAFE] valid writes left %u right %u reverse %u forward %u | smoothing %d forward %d "
-            "peak %.2f mm | direct anchor %d bridged ticks %u limit %d ms",
+            "peak %.2f mm | direct anchor %d bridged ticks %u limit %d ms | grounded %d ready %d blend %.2f",
             w.left, w.right, w.reverse, w.forward, cfg.strafePct, cfg.forwardPct, w.maxStride * 1000.0f,
-            cfg.eyeAnchor && cfg.lockAnimation ? 1 : 0, w.bridges, cfg.gapMs);
+            cfg.eyeAnchor && cfg.lockAnimation ? 1 : 0, w.bridges, cfg.gapMs, grounded, anchor.ready, anchor.weight);
         w = {};
         w.start = now;
     }
@@ -34686,6 +34706,11 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     s.vis = static_cast<uintptr_t>(a1);
     s.moving = camyaw::follow::g_moving;
     s.travel = camyaw::follow::g_travel;
+    if (cfg.motionTrace) {
+        g_groundTrace = {};
+        g_groundTrace.tick = s.tick;
+        g_groundTrace.mode = grounded ? "ground" : cfg.eyeAnchor ? "eye" : "legacy";
+    }
     const auto priorTick = state.last.tick;
     const bool hadAnchor = state.last.player != 0;
     const bool wasPaused = state.paused != nullptr;
@@ -34700,7 +34725,13 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         havePoint = false;
     };
     const auto skip = [&](const char* reason, bool transient = false) {
-        state.interrupt(s, reason, transient && cfg.lockAnimation);
+        if (grounded) {
+            anchor.pause(reason);
+            waiting = {};
+        } else {
+            state.interrupt(s, reason, transient && cfg.lockAnimation);
+        }
+        if (cfg.motionTrace) { g_groundTrace.mode = reason; }
         stopped();
     };
     if (cfg.strength <= 0) { skip("disabled"); return; }
@@ -34718,37 +34749,76 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     if (!ComfortReadSpine(s.vis, s.spine)) { skip("spine-read", true); return; }
     const auto issue = RoomscaleGroundSample(s.player, s.walk, s.body, s.root, s.uncertainWalk);
     if (issue.reason) { skip(issue.reason, issue.transient); return; }
-    if (s.uncertainWalk && (playertail::itemrel::g_rhJumpType != 0 ||
+    if (!grounded && s.uncertainWalk && (playertail::itemrel::g_rhJumpType != 0 ||
             playertail::itemrel::RhDefOn() || playertail::itemrel::RhReactOn() || !state.canBridge(s, cfg))) {
         skip("walk-state-0x2", true);
         return;
     }
     float rotation[9]{}, local[3]{}, world[3]{};
     headfollow::FoldYawMat(twistApplied ? camyaw::follow::g_htvGapDeg : 0, rotation);
-    if (cfg.lockAnimation && cfg.eyeAnchor) {
+    float base[3]{};
+    const bool direct = cfg.lockAnimation && (cfg.eyeAnchor || grounded);
+    if (direct) {
         // C75380 has just written the current local eye. Replace only its
         // non-tracked component. This works even when eye bones change
         // during an equip or an attack. The neck arc (d2) stays outside.
-        float base[3], head[3], face[3];
+        float head[3], face[3];
         if (!HtvReadBase(a1, base) || HtvReadHead(head) != 0 || !HtvV2L(s.player, d1, face)) {
             skip("anchor-read", true);
             return;
         }
         physical::EyeAnchorPoint(base, head, face, twist, rotation, s.point);
-    } else if (cfg.lockAnimation) {
+    }
+    // During initial calibration keep the earlier spine lock available.
+    // Never promote this fallback to a standing reference.
+    const auto animationPoint = [&](float point[3]) {
         // HtvCompute returns early at zero gap, including straight runs.
         // Otherwise reuse its exact sample of eye - HSPINE1 + d1.
         if (!twistApplied) {
             float mE[12], mS[12];
-            if (!ReadEyeLever(mE, mS)) { skip("eye-read", true); return; }
+            if (!ReadEyeLever(mE, mS)) { return false; }
             const float vW[3] = { mE[3] - mS[3] + d1[0], mE[7] - mS[7] + d1[1], mE[11] - mS[11] + d1[2] };
-            if (!HtvV2L(s.player, vW, eye)) { skip("eye-transform", true); return; }
+            if (!HtvV2L(s.player, vW, eye)) { return false; }
         }
-        physical::AnimationPoint(s.spine, eye, twist, rotation, s.point);
-    }
+        physical::AnimationPoint(s.spine, eye, twist, rotation, point);
+        return true;
+    };
     const bool repeat = state.last.player == s.player && state.last.tick == s.tick;
-    const auto correction = state.update(s, cfg);
-    if (!state.last.player || state.paused) { stopped(); return; }
+    physical::Delta correction{};
+    if (grounded) {
+        // Don't sample a weapon swing, knockout, climb exit or an eye
+        // write before the face bones and real headset pose are available.
+        const auto q = LastReportedHead();
+        const bool quiet = faceReady && HeadPoseLocatedOnce() && std::fabs(2*(q.w*q.x-q.y*q.z)) < 0.50f &&
+            (!g_epAttackMs || now-g_epAttackMs >= kEpSwingTailMs) &&
+            (!g_epClimbMs || now-g_epClimbMs >= kEpClimbTailMs) &&
+            !BreakoutPlayerGrabbed() && !playertail::itemrel::g_repairOn && !playertail::itemrel::g_climbOn &&
+            !playertail::itemrel::RhDefOn() && !playertail::itemrel::RhReactOn();
+        const bool airborne = playertail::itemrel::RhVaultOn() ||
+            (s.uncertainWalk && (playertail::itemrel::RhReactOn() || playertail::itemrel::RhDefOn()));
+        correction = anchor.update(s, cfg, quiet, airborne, CamEyeForward, CamEyeUpMm);
+        if (!state.last.player) { waiting = {}; stopped(); return; }
+        if (!anchor.ready || waiting.last.player) {
+            if (anchor.weight >= 1 || airborne || s.uncertainWalk) {
+                waiting = {};
+            } else {
+                auto fallback = s;
+                if (animationPoint(fallback.point)) {
+                    const auto prior = waiting.update(fallback, cfg);
+                    const float mix = 1 - anchor.weight;
+                    for (int i=0; i<3; ++i) { correction.local[i] += prior.local[i]*mix; }
+                    correction.stepY += prior.stepY*mix;
+                    correction.offsetX += prior.offsetX*mix;
+                    correction.offsetZ += prior.offsetZ*mix;
+                }
+            }
+        }
+    } else {
+        if (cfg.lockAnimation && !direct && !animationPoint(s.point)) { skip("eye-read", true); return; }
+        correction = state.update(s, cfg);
+        if (!state.last.player || state.paused) { stopped(); return; }
+    }
+    const bool trace = cfg.motionTrace && (direct || HtvReadBase(a1, base));
     // Put the residual back in the current yaw frame and use V2L transpose
     // to convert to world space. Steps are already in world vertical metres.
     headfollow::Mat3MulVecHt(rotation, correction.local, local);
@@ -34758,6 +34828,12 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
         if (!HtvV2L(s.player, axis, col)) { skip("axis-transform"); return; }
         if (i == 1 && col[1] < headfollow::kWalkUprightCos) { skip("tilted-root"); return; }
         world[i] = local[0]*col[0] + local[1]*col[1] + local[2]*col[2];
+        if (trace) {
+            auto& tr = g_groundTrace;
+            tr.walk[i] = s.root[i];
+            tr.game[i] = s.root[i] + base[0]*col[0] + base[1]*col[1] + base[2]*col[2];
+            tr.corrected[i] = tr.game[i] + twist[0]*col[0] + twist[1]*col[1] + twist[2]*col[2];
+        }
         if (!(std::fabs(world[i]) < (cfg.lockAnimation ? 0.26f : 0.08f))) { skip("correction-limit"); return; }
     }
     if (state.seeded || state.resumed) {
@@ -34799,6 +34875,15 @@ void ComfortGround(__int64 a1, bool twistApplied, const float twist[3], float ey
     for (int i = 0; i < 3; ++i) {
         d[i] += world[i];
         d1[i] += world[i];
+        if (trace) { g_groundTrace.corrected[i] += d[i]; }
+    }
+    if (trace) {
+        auto& tr = g_groundTrace;
+        tr.calibrated = anchor.ready;
+        tr.weight = anchor.weight;
+        tr.uncertain = s.uncertainWalk;
+        tr.bridge = state.bridging;
+        tr.valid = true;
     }
 }
 
@@ -34835,6 +34920,7 @@ void EyePointApply(__int64 a1)
     }
 
     float d1[3] = {}, d2[3] = {};
+    bool faceReady = f <= 0;
     float anchorExtraY = 0.0f;   // hand-anchor-only term (the arc drop removed from the view)
     if (f > 0.0f) {
         const uintptr_t model = reinterpret_cast<uintptr_t>(BoneProbeCapturedModel());
@@ -34852,6 +34938,7 @@ void EyePointApply(__int64 a1)
                 d1[0] = d1[1] = d1[2] = 0.0f;
                 InterlockedIncrement64(&g_epNoBones);
             } else {
+                faceReady = true;
                 // CROUCH HOLD (see g_epHoldLocal). One guarded float read; the eye bone's matrix is the read just made.
                 float duck = 0.0f;
                 bool duckOk = false;
@@ -35014,7 +35101,7 @@ void EyePointApply(__int64 a1)
         HtvTick();
         float eyeLocal[3]{};
         const bool twistApplied = HtvCompute(a1, d1, htvL, htvW, eyeLocal);
-        ComfortGround(a1, twistApplied, htvL, eyeLocal, d, d1);
+        ComfortGround(a1, twistApplied, htvL, eyeLocal, d, d1, faceReady);
         g_htvCWCur[0] = htvW[0]; g_htvCWCur[1] = htvW[1]; g_htvCWCur[2] = htvW[2];
         g_htvGCur = camyaw::follow::g_htvValid ? camyaw::follow::g_htvGapDeg : 0.0f;
     }

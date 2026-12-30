@@ -18,7 +18,8 @@ struct Settings {
     int downDeg = 55;
     bool sharedHeading = true;
     bool armedHeading = true;
-    bool eyeAnchor = true;
+    bool groundAnchor = true;
+    bool eyeAnchor = false;
     bool motionTrace = false;
     int strength = 100;
     int bob = 0;

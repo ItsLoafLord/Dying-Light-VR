@@ -8,12 +8,12 @@
 #include "breakout.h"       // BreakoutMeleeGateClosed - no hit from 500 ms into a zombie grab (a shove reads as a swing)
 #include "boneblend.h"
 #include "controllers.h"
-#include "headpose.h"
 #include "holster.h"
 #include "holster_logic.h"
 #include "meleethrow.h"
 #include "rtticam.h"
 #include "swing_logic.h"
+#include "swing_recentre.h"
 #include "swingshadow_logic.h"   // diag_swing_shadow - the shadow span and the per-swing classification
 #include "bladeline_logic.h"     // the blade-length hit line - the drawn weapon's segment (spec 2026-10-26-blade-length-hit-line)
 #include "twohand_logic.h"       // twohand::NormMesh - the mesh-name normalisation the blade table is keyed by
@@ -209,6 +209,7 @@ swing::Detector g_det;
 // follows ONE owner: g_swingLeft. The left takes it only while g_det is Idle and g_detL opens a Candidate; it hands it back while g_detL is
 // Idle and g_det opens one. Without the fists g_swingLeft is never true - the swing is today's. Game thread only (DriverFrame / GatedFrame).
 swing::Detector g_detL;
+swing::SwingContinuity g_continuity, g_continuityL;
 bool g_swingLeft = false;
 swing::Detector& OwnerDet() { return g_swingLeft ? g_detL : g_det; }
 
@@ -2216,18 +2217,37 @@ void B1Frame(void* self, const swing::Step& st, int state);   // Task 4 fills th
 
 // This frame's grip, in both spaces the feature needs: app space for the detector (stick locomotion and turning do
 // not move it), game world for the sweep (the rig's publish - the numbers the drawn arm was solved to, F16).
-swing::Sample SampleGrip(XrPosef& gripOut, XrPosef& headOut, bool& gripOk, bool& headOk, bool fistLeft = false)
+swing::Sample SampleGrip(const ControllerTrackingFrame& frame, Hand weaponHand, bool fistLeft = false)
 {
     swing::Sample s{};
     s.tMs = NowMs();
-    // step 2 W4 (trace 20261211_1530): the WEAPON hand's controller - the left while hand 0's weapon is drawn in the left. One load.
     // fistLeft (trace 20261221_1150): the LEFT controller for g_detL while the fists are out, its shoulder zone mirrored, its own latch.
-    const Hand weaponHand = fistLeft ? kLeftHand : (WeaponHandLeft() ? kLeftHand : kRightHand);
     bool& inZone = fistLeft ? g_inHolsterL : g_inHolster;
-    gripOk = GetControllerGripPose(weaponHand, gripOut);
-    headOk = GetHeadPose(headOut);
-    s.poseOk = gripOk && headOk;
+    auto& continuity = fistLeft ? g_continuityL : g_continuity;
+    const auto& sample = frame.grip[weaponHand];
+    const auto& gripOut = sample.pose;
+    const auto& headOut = frame.headPose;
+    constexpr XrSpaceLocationFlags needed = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    s.poseOk = frame.allowed && frame.headLocated && sample.located && (sample.flags & needed) == needed;
     s.p = { gripOut.position.x, gripOut.position.y, gripOut.position.z };
+    if (!s.poseOk) {
+        continuity = {};
+    } else {
+        const auto& h = headOut.position;
+        const auto& q = headOut.orientation;
+        if (continuity.interrupted({frame.originEpoch, frame.displayTime, weaponHand,
+                                    {h.x,h.y,h.z}, s.p, q.x,q.y,q.z,q.w})) {
+            // Follow the pose-loss path to drop candidates, finish active
+            // attacks without a sweep and require fresh velocity history.
+            s.poseOk = false;
+            static unsigned reports = 0;
+            if (reports < 20) {
+                ++reports;
+                LOG("swing: [SWING] tracking discontinuity, cleared hand %d at epoch %llu",
+                    static_cast<int>(weaponHand), frame.originEpoch);
+            }
+        }
+    }
     // Fix 5 (trace 20261119_1735): the right grip for the shoulder-zone exit rule, every sample. COST: one call, two array reads.
     float squeeze = 0.0f;
     s.gripKnown = GetControllerSqueeze(weaponHand, squeeze) && std::isfinite(squeeze);
@@ -2716,28 +2736,28 @@ void DriverFrame(void* self)
                            std::cos(MeleeSwingReturnDeg * 0.017453292519943f), MeleeSwingRefuseTowardBody,
                            MeleeSwingReturnFastMps, std::cos(MeleeSwingReversalDeg * 0.017453292519943f),
                            MeleeSwingReversalMs };
-    // The weapon hand's sample and detector, exactly as before (the right, or the left while left-WIELDED).
-    XrPosef gripR{};
-    XrPosef headR{};
-    bool gripOkR = false;
-    bool headOkR = false;
-    const swing::Sample sR = SampleGrip(gripR, headR, gripOkR, headOkR);
+    // One coherent snapshot for both fists and the head. Separate getters
+    // can pair a new-origin grip with the preceding frame's head.
+    ControllerTrackingFrame frame{};
+    GetControllerTrackingFrame(frame);
+    const Hand weaponHand = WeaponHandLeft() ? kLeftHand : kRightHand;
+    const auto& gripR = frame.grip[weaponHand].pose;
+    const auto& head = frame.headPose;
+    const swing::Sample sR = SampleGrip(frame, weaponHand);
     const swing::Step stR = g_det.Update(sR, p);
     // The left-hand fist punch (trace 20261221_1150): with the game's fists out (hand 0, type 10, not a left wield) the LEFT controller
     // feeds g_detL too, and the pipeline below follows ONE owner (g_swingLeft). The left takes it only when the right is not in a
     // Candidate / Active swing and the left opens a Candidate (never mid-Active: its FIRE arms B1's per-swing state); it hands it back
     // when it is not in one and the right opens a Candidate. COST off the fists: one interlocked load + one load; with them: one more
     // SampleGrip + one Detector::Update.
-    const bool fistsBoth = MeleeSwingMode != 0 && RigHeldFists(0) && !WeaponHandLeft();
-    XrPosef gripL{};
-    XrPosef headL{};
-    bool gripOkL = false;
-    bool headOkL = false;
+    const bool fistsBoth = MeleeSwingMode != 0 && RigHeldFists(0) && weaponHand == kRightHand;
     swing::Sample sL{};
     swing::Step stL{};
     if (fistsBoth) {
-        sL = SampleGrip(gripL, headL, gripOkL, headOkL, true);
+        sL = SampleGrip(frame, kLeftHand, true);
         stL = g_detL.Update(sL, p);
+    } else {
+        g_continuityL = {};
     }
     auto inSwing = [](swing::State x) { return x == swing::State::Candidate || x == swing::State::Active; };
     bool switched = false;
@@ -2773,11 +2793,17 @@ void DriverFrame(void* self)
     }
     const swing::Sample& s = g_swingLeft ? sL : sR;
     const swing::Step& st = g_swingLeft ? stL : stR;
-    const XrPosef& grip = g_swingLeft ? gripL : gripR;
-    const XrPosef& head = g_swingLeft ? headL : headR;
+    const auto& ownerGrip = frame.grip[g_swingLeft ? kLeftHand : weaponHand];
+    const XrPosef& grip = ownerGrip.pose;
     ReadWorldGrip(self, s.tMs);   // after the owner decision (trace 20261221_1150): the owner's world grip
     ShadowReadFrame(self, s.tMs);   // diag_swing_shadow - the drawn weapon into the ring beside g_wr (cost at its definition)
     ShadowTick();
+    if (!s.poseOk) {
+        // The next strike cannot sweep back across a tracking discontinuity.
+        g_wrN = 0;
+        g_cur.ok = false;
+        g_backfillPending = false;
+    }
 
     // C1: this frame's controller blade from the XR grip quaternion - APP space for U-d, and the head-yaw frame
     // (exactly as LogFire computes it) for [SWING STATS]. Per frame: one Rotate + one yaw extraction, nothing else.
@@ -2832,7 +2858,7 @@ void DriverFrame(void* self)
     // tally; the path records only while a candidate is open - its first segment is the detector's (prevP_ -> here).
     if (s.poseOk && !st.nonFinite && !st.repeat) {
         // step 2 W4: the weapon hand; trace 20261221_1150: the LEFT while the left fist owns the swing
-        const long gflags = ControllerGripFlags((g_swingLeft || WeaponHandLeft()) ? kLeftHand : kRightHand);
+        const long gflags = static_cast<long>(ownerGrip.flags);
         if (gflags < 0) {
             ++g_flagsUnknown;
         } else if (!(gflags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT)) {
@@ -2921,8 +2947,8 @@ void DriverFrame(void* self)
     // B1 - a READYING / READY / just-thrown frame never calls the hit. throw_enable=0 -> false at its first line.
     // trace 20261221_1150: ALWAYS the weapon hand's sample and detector (gripR / stR) - the throw is unchanged whichever fist owns the swing.
     const float throwGrip[3] = { gripR.position.x, gripR.position.y, gripR.position.z };
-    const float throwHeadP[3] = { headR.position.x, headR.position.y, headR.position.z };
-    const float throwHeadQ[4] = { headR.orientation.x, headR.orientation.y, headR.orientation.z, headR.orientation.w };
+    const float throwHeadP[3] = { head.position.x, head.position.y, head.position.z };
+    const float throwHeadQ[4] = { head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w };
     const bool throwMute = ThrowFrame(self, throwGrip, throwHeadP, throwHeadQ, sR.poseOk, stR.speedValid, stR.vel.x,
                                       stR.vel.y, stR.vel.z, sR.tMs);
     // Ruling R24: while a throwable is readied / in flight / being cancelled the VR swing's hit is not called - one gesture
@@ -3162,6 +3188,7 @@ void ResetSwingState()
     g_det = swing::Detector{};
     g_detL = swing::Detector{};   // trace 20261221_1150: both detectors, back to the weapon hand
     g_swingLeft = false;
+    g_continuity = g_continuityL = {};
     g_swingReady = false;
     g_lastPOk = false;       // redo 3: the fresh detector has no prevP_ either
     g_candStartOk = false;

@@ -99,6 +99,7 @@ static void holsters()
 static void anchor(int hz)
 {
     Settings cfg;
+    cfg.groundAnchor = false; cfg.eyeAnchor = true; // Exercise the opt-in Build 09 path.
     CHECK(cfg.eyeAnchor && cfg.gapMs==80 && cfg.forwardPct==100);
     Sample s{};
     s.player=1; s.vis=2; s.walk=3; s.body=4; s.dt=1.f/hz;

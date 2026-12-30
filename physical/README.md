@@ -1,33 +1,33 @@
-# Dying Light VR 1.2.7 · Build 09
+# Dying Light VR 1.2.7 · Build 10
 
-Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 09 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
+Unofficial Windows x64 VR layer for physical turning. The ZIP includes the original 1.2.7 launcher in **Launcher**. A first installation needs internet access to fetch the official data and runtime files. The Build 10 installer and custom DLL are unsigned. This installer uses Windows .NET Framework and requires no PowerShell scripts or changes to execution policy.
 
-## New in Build 09
+## New in Build 10
 
-- **Unified body heading** aligns holsters with the body while empty-handed. **Weapon body follow** does the same while carrying an item in either hand. Fists count as empty. Both the displayed rings and grab zones stay at the calibrated angle while these options are active. Extend the weapon arm or support a weapon with the other hand without waiting for both hands to confirm a turn. Switching either option off restores the original holster estimate for that condition.
-- **Look-down stabilization** starts at 55° below level. As you look down, the mod uses the headset’s right axis to stabilize body and travel direction. The full headset rotation still reaches your view. Use 0° to compare.
-- **Independent eye position** subtracts the animated portion of each camera write while retaining the current headset position and neck arc. It uses **Camera animation lock**. With Body Lock off and Roomscale walking on, the earlier camera lock remains active to preserve physical steps.
-- **Camera lock continuity** keeps correcting current poses through short walk-state changes on level ground. It requires valid player, walk, camera and position data. The default window is 80 ms. Zero restores the earlier pause behavior.
-- **Forward smoothing** uses the same small correction as sideways and reverse travel. Both sliders start at 100%.
-- **Record movement diagnostics** is off by default. Turn it on in gameplay to collect a 30-second sample for troubleshooting.
+- **Grounded camera** is on by default. It uses the player's walking position and a calibrated standing eye height to reduce running bob and sway. After loading into gameplay, stand still on level ground, look straight ahead and let go of the movement stick. Give it a second. The earlier lock stays available until the camera gets about 0.2 seconds of steady samples.
+- **Independent eye position** starts off. Turning it on selects the Build 09 camera path for comparison. Keep it off to use Grounded camera.
+- The melee detector clears its motion history on a tracking origin change or an implausibly large pose jump. This helps prevent false swings when recentering.
+- **Record movement diagnostics** now runs for the session while enabled. It records movement, camera and timing data in the local log.
 
 ## Install or upgrade
 
-Extract the entire ZIP to a new folder outside the game. Open **Build09.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
+Extract the entire ZIP to a new folder outside the game. Open **Build10.exe**. Keep the folder for rollback. If you saw a PowerShell error in the earlier ZIP, you can start here.
 
 | Starting point | Steps |
 | --- | --- |
-| Already on stock 1.2.7 or Builds 01 to 08 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 09** and select **DyingLightGame.exe**. |
-| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 09** and select **DyingLightGame.exe**. |
-| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 09**. If already on 1.2.7, use Launch Flat directly. |
+| Already on stock 1.2.7 or Builds 01 to 09 | Leave the launcher in VR mode. If the last launch was flat, use **Launch in VR** and quit first. Close the launcher and the game. Choose **Apply Build 10** and select **DyingLightGame.exe**. |
+| First VR installation | Choose **Set up 1.2.7**. It checks the official files against their release hashes and opens the launcher. Choose **Install** and run in VR once. Close the game and launcher, then choose **Apply Build 10** and select **DyingLightGame.exe**. |
+| Friend playing on a monitor | Choose **Set up 1.2.7**, choose **Install**, then **Launch Flat**. Skip **Apply Build 10**. If already on 1.2.7, use Launch Flat directly. |
 
-**Upgrading from Build 08?** Leave **Use Build 09 movement defaults** unchecked to keep saved values. New options already use the defaults in the table below. Checking it resets standing, walking, sprinting and direction settings, Body Lock and its lean limit, stick assist, smoothing, animation lock, stabilization, bob, sway, forced turns and the new options. It keeps your crouch angle and stair setting.
+**Upgrading from Build 09 or earlier?** Leave **Use Build 10 movement defaults** unchecked to keep your settings. When upgrading either Build 09 release, the installer switches **Independent eye position** off once. A normal reinstall keeps subsequent changes. **Grounded camera** defaults to on. If you previously enabled movement diagnostics, switch it off when you finish testing.
 
-After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 09. They can replace the custom layer. The launcher may offer newer upstream releases.
+Check **Use Build 10 movement defaults** to reset body following, movement angles, Body Lock and its lean limit, stick assist, smoothing, camera options and movement diagnostics. The installer keeps your crouch angle and stair setting.
+
+After installation, choose **Open launcher** and use **Launch in VR**. A modified installation is expected. Skip Repair and Update while using Build 10. They can replace the custom layer. The launcher may offer newer upstream releases.
 
 Both players need the same 1.2.7 game data. Have the VR player host a private session and invite the friend. A second VR player can follow the same VR setup. The 1.2.7 Launch Flat mode uses its own controls and co-op files. An unmodded game or 1.2.6 cannot join. See the [original release notes](https://github.com/bymodify-ux/Dying-Light-VR/releases/tag/1.2.7).
 
-**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 08 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
+**Rollback** — close the game and launcher in VR mode and choose **Restore 1.2.7**. Select **DyingLightGame.exe** and confirm. It restores your pre-patch 1.2.7 DLL, settings, schema and bindings from dlvr/PhysicalTurning-127-backup. Restore before uninstalling the official mod. Uninstall can remove the dlvr folder and its backups. Save later edits separately first. Upgrades from Builds 01 through 09 preserve your original 1.2.7 backup and keep a separate snapshot of the previous build in the dlvr folder.
 
 ## Running in corridors
 
@@ -41,19 +41,33 @@ Start with **Standing deadzone** at **5°** and **Standing catch-up** at **60 ms
 
 A confirmed grab on a ledge, wall, ladder, pipe, rope, zipline, lid, switch handle or socketed fuse pauses head-driven body turns. Your headset remains free to look around. The pause lasts through hand changes until the last grip releases and the game gives you control again. Large turns ease back in. The game still controls scripted movement, including pulling yourself up. Reaching near something, pressing an empty grip, carrying loose loot or holding a weapon leaves turning available.
 
-The grab lock is automatic and independent of **Body Lock**, which controls physical steps. No changes to stick turning, the game data or the co-op files.
+The grab lock is automatic and independent of **Body Lock**, which controls physical steps. Stick turning remains disabled.
+
+**Unified body heading** aligns the holster rings and grab zones with the body when empty-handed, including fists. **Weapon body follow** does the same when an item is held in either hand. Disable either setting to use the original holster estimate for that condition.
+
+**Look-down stabilization** starts at 55° below level. The headset’s right axis helps stabilize body and travel direction when looking down. Your view keeps the full headset rotation. Set this to 0° to compare.
 
 ## Camera animation lock
 
 In **VR Comfort**, turn **Camera animation lock** on and set **Camera stabilization** to **100%**, **Head bob retained** to **0%** and **Sway retained** to **0%**. These are the defaults. The optional installer profile resets these percentages.
 
-The lock holds the game's spine and eye offsets steady across standing, walking, sprinting and stopping on level ground. It applies the same correction to the hand anchor. It leaves your tracked head motion, physical turns and actual travel through the game intact. A missed sample can keep the reference for up to 160 ms. The game keeps control while reads are unavailable. On a valid return, the correction eases back over 100 ms. A change of player, physics body or posture, a large position jump, climbing or a long interruption clears the reference. The correction is capped at 25 cm. It does not freeze movement on stairs, in scripted scenes or during parkour.
+Grounded camera needs **Camera animation lock** on, **Independent eye position** off and either **Body Lock** on or **Roomscale** off. Physical Roomscale walking with Body Lock off uses the earlier animation lock so real steps can move the player. Head rotation, vertical tracking and the selected lean limit stay active.
+
+| Grounded camera | Independent eye position | Camera path with animation lock and Body Lock on |
+| --- | --- | --- |
+| On | Off | Build 10 walking position and calibrated standing height |
+| Off | Off | Earlier spine and eye lock |
+| Either | On | Build 09 independent eye position |
+
+**Camera lock continuity** sets how long the lock can cover brief changes in walking state when the movement data is valid. It starts at 80 ms. Set it to zero to disable this allowance. Jumps, climbs and drops still use the game's travel.
 
 With animation lock active, **Forward smoothing** and **Strafe and reverse smoothing** act on the horizontal walk origin. Each applies up to 6 mm of correction to the view and hand anchor. Each leaves the player's path and tracked pose unchanged. Camera stabilization scales this correction. Compare 100% and 0% on level ground while moving left, right and backward past a doorframe.
 
 In the log, `[BODYTURN]` compares changes in commanded body heading and model orientation. `[STRAFE]` reports valid writes by direction and peak horizontal correction. For camera interruptions, direction 0 means idle or unavailable, 1 forward, 2 left, 3 right and 4 reverse.
 
-For a comparison, keep Body Lock and the sliders unchanged. Watch a nearby doorframe while standing still, then sprint down a straight corridor and stop. Turn only **Camera animation lock** off for Build 04 smoothing and repeat. If a shake remains, note whether it is visible in the headset, the monitor mirror or both. In `dlvr_ovr2xr.log`, `[CAMLOCK_EVENT]` records why the lock paused, resumed, reset or chose a new reference. `[CAMLOCK]` reports the largest corrections and how much the corrected animation point moved between consecutive valid writes. These values exclude real head motion, travel and stairs. There can be two camera writes per frame. Skipped writes do not count dropped frames. `[WALKLOOK]` reports the maximum angle between your view and travel heading.
+To compare the camera paths, keep Body Lock and animation lock on, leave Independent eye position off and change only **Grounded camera**. Give the camera time to calibrate after enabling it. Run the same route at the same speed. Note whether a shake is visible in the headset, the monitor mirror or both.
+
+In `dlvr_ovr2xr.log`, `[CAMLOCK_EVENT]` records pauses, resets and new references. `[CAMLOCK]` measures the internal animation correction. The final view also includes tracking, travel and elevation changes. Two camera writes can occur in one frame, so skipped writes do not count dropped frames. `[WALKLOOK]` reports the maximum angle between your view and travel heading.
 
 ## Body Lock
 
@@ -87,7 +101,8 @@ Hold both thumbstick clicks for two seconds in VR. Open **VR Comfort** in the he
 | Unified body heading | On | On or off |
 | Weapon body follow | On | On or off |
 | Look-down stabilization | 55° | 0–75° |
-| Independent eye position | On | On or off |
+| Grounded camera | On | On or off |
+| Independent eye position | Off | On or off |
 | Camera lock continuity | 80 ms | 0–150 ms |
 | Record movement diagnostics | Off | On or off |
 | Camera animation lock | On | On or off |
@@ -103,16 +118,17 @@ With the lock off, stabilization reduces short spine oscillations. With either s
 
 ## First check
 
-Stand still and turn 90° with empty hands. Repeat with a pipe out, then while looking down, swinging and holding a two-handed weapon. Check the belt, torso and feet. Try the same turn while grabbing a fixed object, then after letting go.
+1. In a clear play space, stand still looking level for a moment. Watch a nearby doorframe while turning 90° empty-handed, then with a pipe equipped. Look down and check the collar, hands, belt and feet. Recenter with your hands still and check for an unintended attack.
+2. Start and stop in a straight corridor. Sprint, strafe both ways, then back up. Cross a curb, climb stairs, jump and land. Try a kick, stop and run again. Check for a sudden camera shift as you return to walking.
+3. Grab a ledge before the body finishes turning. Look over each shoulder, add the second hand and release one hand at a time. The view should stay free while the body waits for the last release. Compare with a two-handed weapon. The log records fixed grips under `[GRABTURN]`.
+4. Compare a small lean at 0 cm and 5 cm with Body Lock on. Check that your feet stay put and crouching still works. Switch Body Lock off and return to center to test physical walking if Roomscale is enabled.
+5. Restart to verify settings persist. For co-op, try a private session and check that each player can see the other move and turn.
 
-To collect a sample, turn on **Record movement diagnostics** after loading. Reproduce the issue and collect logs before launching again. Toggle the setting off and on for another capture. The local log records [MOTION09] once per player update for up to 30 seconds. Head position is in tracking space. The root is in world space. Camera, chest and held item positions are relative to the root in world axes. The camera comes from the latest render sample and may be one update behind. The item mask indicates which placements succeeded. A zero mask means no placement was recorded that tick. Logging adds work, so leave it off outside a test.
+## Collecting a jitter report
 
-Stand still and compare a 4° glance with a 15° turn at the default settings. Grab a ledge before the body finishes turning. Look over each shoulder, add the second hand, then release one hand at a time. Check that head tracking stays free and the body starts to follow only after release. Repeat on a pipe and try a two-handed weapon to check normal turning. The log records grip transitions under `[GRABTURN]` in `dlvr_ovr2xr.log`.
+Turn on **VR Comfort → Record movement diagnostics** before reproducing the issue. Standing still briefly and then jumping makes it easier to match video to the log. Include a straight run, an uneven surface and a stop. Turn recording off after the test and collect the launcher logs before opening the game again.
 
-1. With Body Lock on, try a small sideways lean at 25 cm and again at 0 cm. Recenter between changes. Check that your feet stay put and turning, crouching and stick movement still work. Switch the lock off while leaning, then return to center and verify Roomscale walking resumes if enabled.
-2. In a clear play space, face down a corridor, glance 4° to one side and start moving forward. Sprint through a corner. If glances still pull your line, try 8° for the movement direction deadzone. If your thumb causes drift, adjust Four-direction stick assist separately.
-3. Compare a flat run and a staircase at 100% and 0% stabilization. Check leaning, crouching, jumping and landing. Try a zipline and check heading, hands and aiming on exit.
-4. Verify your settings survive a restart. Then try a private session, including seeing one another turn and use menus.
+While enabled, [MOTION10] in dlvr_ovr2xr.log records the walk position, tracked movement, game camera, corrected eye position and latest rendered camera sample. [FRAME10] records frame timing in milliseconds. Match entries by clock and check sampleTick and renderAge. A standing-neutral event confirms calibration. The render sample can trail a player update. Note the video timestamp and active camera options with your report. Logging adds work and grows the local log, so leave it off during ordinary play.
 
 The Windows build opens the installer window and exercises portable logic, installation, upgrade, rollback and launcher mode switches with a temporary game folder. In-headset comfort, interactions and live multiplayer still need playtesting.
 
